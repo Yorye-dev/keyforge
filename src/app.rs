@@ -57,6 +57,7 @@ pub struct KeyboardApp {
     hid_scanning: bool,
     hid_devices: Vec<DiscoveredDevice>,
     hid_scan_error: Option<String>,
+    hid_next_scan: std::time::Instant,
 }
 
 impl Default for KeyboardApp {
@@ -114,6 +115,7 @@ impl KeyboardApp {
             hid_scan_job,
             hid_devices: Vec::new(),
             hid_scan_error: None,
+            hid_next_scan: std::time::Instant::now() + std::time::Duration::from_secs(3),
         }
     }
     fn dirty(&self) -> bool {
@@ -277,6 +279,7 @@ impl KeyboardApp {
         if self.hid_scan_job.is_some() {
             return;
         }
+        self.hid_next_scan = std::time::Instant::now() + std::time::Duration::from_secs(3);
         self.hid_scanning = true;
         self.hid_scan_error = None;
         match FileJob::start(FileRequest::DiscoverHid) {
@@ -288,6 +291,17 @@ impl KeyboardApp {
         }
     }
     fn poll_hid_scan(&mut self, ctx: &egui::Context) {
+        if self.hid_scan_job.is_none() {
+            let now = std::time::Instant::now();
+            if now >= self.hid_next_scan {
+                self.start_hid_scan();
+            }
+            if self.hid_scan_job.is_none() {
+                let now = std::time::Instant::now();
+                ctx.request_repaint_after(self.hid_next_scan.saturating_duration_since(now));
+                return;
+            }
+        }
         let Some(job) = &self.hid_scan_job else {
             return;
         };
@@ -297,6 +311,8 @@ impl KeyboardApp {
         };
         self.hid_scan_job = None;
         self.hid_scanning = false;
+        self.hid_next_scan = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        ctx.request_repaint_after(std::time::Duration::from_secs(3));
         match result {
             Ok(FileOutcome::HidDevices(devices)) => {
                 self.hid_devices = devices;
@@ -306,7 +322,10 @@ impl KeyboardApp {
                 self.hid_scan_error =
                     Some("La búsqueda HID devolvió un resultado inesperado.".into())
             }
-            Err(error) => self.hid_scan_error = Some(error),
+            Err(error) => {
+                self.hid_devices.clear();
+                self.hid_scan_error = Some(error);
+            }
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -628,6 +647,7 @@ impl KeyboardApp {
         ui.separator();
         let mut scan_again = false;
         ui.collapsing("Teclados conectados", |ui| {
+            ui.small("La lista se actualiza automáticamente.");
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!self.hid_scanning, egui::Button::new("Buscar ahora"))
