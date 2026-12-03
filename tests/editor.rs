@@ -51,6 +51,19 @@ fn system_keyboard_layout_is_persisted_and_can_be_undone() {
 }
 
 #[test]
+fn blank_profile_can_keep_the_selected_system_keyboard_layout() {
+    let layout = layouts::demo().unwrap();
+    let profile =
+        Profile::blank_with_system_keyboard_layout(layout, SystemKeyboardLayout::SpanishSpain)
+            .unwrap();
+
+    assert_eq!(
+        profile.system_keyboard_layout,
+        SystemKeyboardLayout::SpanishSpain
+    );
+}
+
+#[test]
 fn system_keyboard_layout_preview_covers_qwertz_and_azerty_letters() {
     assert_eq!(
         SystemKeyboardLayout::German.output_for(KeyCode::Letter('Y'), false),

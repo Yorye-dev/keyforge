@@ -210,7 +210,16 @@ impl KeyboardApp {
     fn execute(&mut self, action: Transition, ctx: &egui::Context) {
         match action {
             Transition::Layout(layout, model) => {
-                match Profile::blank(*layout).and_then(KeymapEditor::new) {
+                let system_layout = self
+                    .editor
+                    .as_ref()
+                    .map(|editor| editor.profile().system_keyboard_layout);
+                let profile = if let Some(system_layout) = system_layout {
+                    Profile::blank_with_system_keyboard_layout(*layout, system_layout)
+                } else {
+                    Profile::blank(*layout)
+                };
+                match profile.and_then(KeymapEditor::new) {
                     Ok(editor) => {
                         self.editor = Some(editor);
                         self.selected_model = model;
@@ -646,6 +655,8 @@ impl KeyboardApp {
         ui.label("Puedes editar sin conectar ni identificar un dispositivo.");
         ui.separator();
         let mut scan_again = false;
+        let mut requested_layout = None;
+        let mut open_model_gallery = false;
         ui.collapsing("Teclados conectados", |ui| {
             ui.small("La lista se actualiza automáticamente.");
             ui.horizontal(|ui| {
@@ -691,10 +702,27 @@ impl KeyboardApp {
                             IdentificationState::Unknown => "Modelo desconocido · puedes seguir trabajando",
                         });
                         ui.small(&identity.explanation);
+                        let mut has_layout_choices = false;
                         for model_id in &identity.candidates {
                             if let Some(model) = catalog.find(model_id) {
                                 ui.label(format!("Coincidencia de catálogo: {} · {}", model.name, model.revision));
+                                for layout in &model.layouts {
+                                    has_layout_choices = true;
+                                    if ui.button(format!(
+                                        "Configurar {} · {} · {} teclas",
+                                        model.name,
+                                        layout.name,
+                                        layout.keys.len()
+                                    )).clicked() {
+                                        requested_layout = Some((layout.clone(), model.id.clone()));
+                                    }
+                                }
                             }
+                        }
+                        if !has_layout_choices
+                            && ui.button("Explorar layouts para este teclado…").clicked()
+                        {
+                            open_model_gallery = true;
                         }
                         ui.collapsing("Datos USB", |ui| {
                             ui.monospace(format!(
@@ -720,6 +748,15 @@ impl KeyboardApp {
         });
         if scan_again {
             self.start_hid_scan();
+        }
+        if open_model_gallery {
+            self.show_models = true;
+        }
+        if let Some((layout, model_id)) = requested_layout {
+            self.request(
+                Transition::Layout(Box::new(layout), Some(model_id)),
+                ui.ctx(),
+            );
         }
         ui.collapsing("Demostración de detección", |ui| {
             ui.label("Sin conexión USB real");

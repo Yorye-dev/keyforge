@@ -673,6 +673,13 @@ pub fn valid_name(name: &str) -> bool {
 
 impl Profile {
     pub fn blank(layout: Layout) -> Result<Self, EditError> {
+        Self::blank_with_system_keyboard_layout(layout, SystemKeyboardLayout::default())
+    }
+
+    pub fn blank_with_system_keyboard_layout(
+        layout: Layout,
+        system_keyboard_layout: SystemKeyboardLayout,
+    ) -> Result<Self, EditError> {
         let bindings = layout
             .keys
             .iter()
@@ -682,7 +689,7 @@ impl Profile {
             schema_version: 1,
             name: format!("Mi {}", layout.name).chars().take(48).collect(),
             layout,
-            system_keyboard_layout: SystemKeyboardLayout::default(),
+            system_keyboard_layout,
             layers: vec![Layer {
                 id: 0,
                 name: "Base".into(),
