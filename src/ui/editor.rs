@@ -33,7 +33,7 @@ impl EditorPanel {
             self.profile_name = names_anchor.2.clone();
             self.names_anchor = Some(names_anchor);
         }
-        ui.heading("Distribución del sistema");
+        ui.heading("Distribución de entrada");
         let current_layout = editor.profile().system_keyboard_layout;
         let mut selected_layout = current_layout;
         egui::ComboBox::from_id_salt("system_keyboard_layout")
@@ -49,10 +49,8 @@ impl EditorPanel {
                 &mut error,
             );
         }
-        ui.small("Elige la distribución de entrada activa en Windows o Linux. Se guarda con este perfil.");
-        ui.small(
-            "Solo orienta la vista previa; no cambia Windows/Linux, el layout físico ni los keycodes del teclado.",
-        );
+        ui.small("Elige la distribución con la que vas a configurar y revisar este perfil. Se guarda con él.");
+        ui.small("Los keycodes se mantienen; la vista previa muestra el resultado con esta distribución, incluidas combinaciones AltGr compatibles.");
         ui.separator();
         ui.heading("Capas");
         let mut active = editor.active();
@@ -209,7 +207,11 @@ fn behavior_form(
         });
     if selected != previous {
         let key = KeyCode::Letter('A');
-        let modifier = Modifier::LeftCtrl;
+        let modifier = if system_layout.uses_altgr() {
+            Modifier::RightAlt
+        } else {
+            Modifier::LeftCtrl
+        };
         let layer = layers.first().map_or(0, |l| l.id);
         *behavior = match selected {
             0 => Behavior::Key { key },
@@ -230,14 +232,17 @@ fn behavior_form(
         };
     }
     match behavior {
-        Behavior::Key { key } => key_picker(ui, key, search),
-        Behavior::Modifier { modifier } => modifier_picker(ui, modifier),
+        Behavior::Key { key } => key_picker(ui, key, search, system_layout, &BTreeSet::new()),
+        Behavior::Modifier { modifier } => modifier_picker(ui, modifier, system_layout),
         Behavior::Modified { key, modifiers } => {
-            key_picker(ui, key, search);
+            key_picker(ui, key, search, system_layout, modifiers);
             ui.label("Mantener también:");
             for modifier in Modifier::ALL {
                 let mut checked = modifiers.contains(&modifier);
-                if ui.checkbox(&mut checked, modifier.label()).changed() {
+                if ui
+                    .checkbox(&mut checked, modifier.label_for_layout(system_layout))
+                    .changed()
+                {
                     if checked {
                         modifiers.insert(modifier);
                     } else {
@@ -251,13 +256,13 @@ fn behavior_form(
         }
         Behavior::ModTap { key, modifier } => {
             ui.label("Al tocar:");
-            key_picker(ui, key, search);
+            key_picker(ui, key, search, system_layout, &BTreeSet::new());
             ui.label("Al mantener:");
-            modifier_picker(ui, modifier);
+            modifier_picker(ui, modifier, system_layout);
         }
         Behavior::LayerTap { key, layer } => {
             ui.label("Al tocar:");
-            key_picker(ui, key, search);
+            key_picker(ui, key, search, system_layout, &BTreeSet::new());
             ui.label("Al mantener:");
             layer_picker(ui, layer, layers);
         }
@@ -281,26 +286,61 @@ fn behavior_form(
         ui.small(format!("Vista previa · {}: {hint}", system_layout.label()));
     }
 }
-fn key_picker(ui: &mut egui::Ui, key: &mut KeyCode, search: &mut String) {
+fn key_picker(
+    ui: &mut egui::Ui,
+    key: &mut KeyCode,
+    search: &mut String,
+    system_layout: SystemKeyboardLayout,
+    modifiers: &BTreeSet<Modifier>,
+) {
     ui.add(egui::TextEdit::singleline(search).hint_text("Buscar tecla…"));
+    let shifted =
+        modifiers.contains(&Modifier::LeftShift) || modifiers.contains(&Modifier::RightShift);
+    let altgr = modifiers.contains(&Modifier::RightAlt);
+    let selected_text = key_choice_label(*key, system_layout, shifted, altgr);
     egui::ComboBox::from_id_salt("keycode")
-        .selected_text(key.label())
+        .selected_text(selected_text)
         .height(220.0)
         .show_ui(ui, |ui| {
             for candidate in KeyCode::palette()
                 .into_iter()
                 .filter(|k| k.label().to_lowercase().contains(&search.to_lowercase()))
             {
-                ui.selectable_value(key, candidate, candidate.label());
+                ui.selectable_value(
+                    key,
+                    candidate,
+                    key_choice_label(candidate, system_layout, shifted, altgr),
+                );
             }
         });
 }
-fn modifier_picker(ui: &mut egui::Ui, modifier: &mut Modifier) {
+fn key_choice_label(
+    key: KeyCode,
+    system_layout: SystemKeyboardLayout,
+    shifted: bool,
+    altgr: bool,
+) -> String {
+    system_layout
+        .output_label_for(key, shifted, altgr)
+        .map_or_else(
+            || key.label(),
+            |output| format!("{} → {output}", key.label()),
+        )
+}
+fn modifier_picker(
+    ui: &mut egui::Ui,
+    modifier: &mut Modifier,
+    system_layout: SystemKeyboardLayout,
+) {
     egui::ComboBox::from_id_salt("modifier")
-        .selected_text(modifier.label())
+        .selected_text(modifier.label_for_layout(system_layout))
         .show_ui(ui, |ui| {
             for candidate in Modifier::ALL {
-                ui.selectable_value(modifier, candidate, candidate.label());
+                ui.selectable_value(
+                    modifier,
+                    candidate,
+                    candidate.label_for_layout(system_layout),
+                );
             }
         });
 }

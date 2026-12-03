@@ -65,6 +65,43 @@ fn system_keyboard_layout_preview_covers_qwertz_and_azerty_letters() {
         Some("Q".into())
     );
 }
+
+#[test]
+fn spanish_input_layout_previews_altgr_assignments() {
+    let layout = SystemKeyboardLayout::SpanishSpain;
+    assert!(layout.uses_altgr());
+    assert_eq!(
+        layout.output_for_state(KeyCode::Digit(2), false, true),
+        Some("@".into())
+    );
+    assert_eq!(
+        layout.output_for_state(KeyCode::Digit(5), false, true),
+        Some("€".into())
+    );
+    assert_eq!(
+        layout.output_for_state(KeyCode::Letter('E'), false, true),
+        Some("€".into())
+    );
+    assert_eq!(
+        layout.output_label_for(KeyCode::Digit(4), false, true),
+        Some("~ (tecla muerta)".into())
+    );
+    assert_eq!(
+        SystemKeyboardLayout::Us.output_for_state(KeyCode::Digit(2), false, true),
+        None
+    );
+
+    let behavior = Behavior::Modified {
+        key: KeyCode::Digit(2),
+        modifiers: BTreeSet::from([Modifier::RightAlt]),
+    };
+    assert_eq!(layout.output_hint(&behavior), Some("AltGr + 2 → @".into()));
+    assert_eq!(behavior.label_for_layout(&[], layout), "AltGr+2");
+    assert_eq!(
+        Modifier::RightAlt.label_for_layout(layout),
+        "AltGr (Alt der.)"
+    );
+}
 #[test]
 fn assignment_undo_redo_and_saved_baseline() {
     let mut e = editor();

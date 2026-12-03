@@ -790,7 +790,7 @@ impl eframe::App for KeyboardApp {
                         ui.heading(&editor.layer().name);
                         ui.separator();
                         ui.small(format!(
-                            "Entrada del SO: {}",
+                            "Distribución del perfil: {}",
                             editor.profile().system_keyboard_layout.label()
                         ));
                     }
@@ -812,7 +812,10 @@ impl eframe::App for KeyboardApp {
                             (
                                 id.clone(),
                                 keyboard::KeyDisplay {
-                                    label: behavior.label(&editor.profile().layers),
+                                    label: behavior.label_for_layout(
+                                        &editor.profile().layers,
+                                        editor.profile().system_keyboard_layout,
+                                    ),
                                     output_hint: editor
                                         .profile()
                                         .system_keyboard_layout

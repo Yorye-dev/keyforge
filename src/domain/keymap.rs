@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_LAYERS: usize = 32;
 
-/// Input layout selected in the user's operating system. This affects the
-/// character preview only; it does not change the keyboard geometry or the
-/// keycodes stored in a profile.
+/// Input layout used to preview what the selected keycodes produce in the OS.
+/// It does not change keyboard geometry or the keycodes stored in a profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SystemKeyboardLayout {
@@ -43,10 +42,28 @@ impl SystemKeyboardLayout {
         }
     }
 
-    /// Shows the character the OS is expected to produce for common letter
-    /// and number keycodes. Punctuation and dead keys remain keycode-labelled
-    /// because their output can vary across OS versions and input methods.
+    pub fn uses_altgr(self) -> bool {
+        matches!(
+            self,
+            Self::SpanishSpain | Self::SpanishLatinAmerica | Self::German | Self::French
+        )
+    }
+
+    /// Shows known output for common letter/number keycodes and supported
+    /// layout-specific modifiers. Other punctuation stays keycode-labelled.
     pub fn output_for(self, key: KeyCode, shifted: bool) -> Option<String> {
+        self.output_for_state(key, shifted, false)
+    }
+
+    /// Returns the printable output for a key under the selected modifier
+    /// state, where right Alt represents AltGr on layouts that use it.
+    pub fn output_for_state(self, key: KeyCode, shifted: bool, altgr: bool) -> Option<String> {
+        if altgr {
+            if shifted {
+                return None;
+            }
+            return self.altgr_output(key);
+        }
         match key {
             KeyCode::Letter('M') if self == Self::French => {
                 Some(if shifted { "?" } else { "," }.into())
@@ -88,19 +105,66 @@ impl SystemKeyboardLayout {
         }
     }
 
+    fn altgr_output(self, key: KeyCode) -> Option<String> {
+        let output = match (self, key) {
+            (Self::SpanishSpain, KeyCode::Digit(1)) => "|",
+            (Self::SpanishSpain, KeyCode::Digit(2)) => "@",
+            (Self::SpanishSpain, KeyCode::Digit(3)) => "#",
+            (Self::SpanishSpain, KeyCode::Digit(4)) => "~",
+            (Self::SpanishSpain, KeyCode::Digit(5) | KeyCode::Letter('E')) => "€",
+            (Self::SpanishSpain, KeyCode::Digit(6)) => "¬",
+            _ => return None,
+        };
+        Some(output.into())
+    }
+
+    pub fn output_label_for(self, key: KeyCode, shifted: bool, altgr: bool) -> Option<String> {
+        let output = self.output_for_state(key, shifted, altgr)?;
+        if self == Self::SpanishSpain && altgr && key == KeyCode::Digit(4) {
+            Some(format!("{output} (tecla muerta)"))
+        } else {
+            Some(output)
+        }
+    }
+
     pub fn output_hint(self, behavior: &Behavior) -> Option<String> {
-        let output = |key, shifted| self.output_for(key, shifted);
         match behavior {
-            Behavior::Key { key } => output(*key, false).map(|value| format!("Escribe: {value}")),
-            Behavior::Modified { key, modifiers } => output(
-                *key,
-                modifiers.contains(&Modifier::LeftShift)
-                    || modifiers.contains(&Modifier::RightShift),
-            )
-            .map(|value| format!("Con modificadores: {value}")),
-            Behavior::ModTap { key, .. } | Behavior::LayerTap { key, .. } => {
-                output(*key, false).map(|value| format!("Al tocar: {value}"))
+            Behavior::Key { key } => self
+                .output_label_for(*key, false, false)
+                .map(|value| format!("{} → {value}", key.label())),
+            Behavior::Modified { key, modifiers } => {
+                let shifted = modifiers.contains(&Modifier::LeftShift)
+                    || modifiers.contains(&Modifier::RightShift);
+                let altgr = modifiers.contains(&Modifier::RightAlt);
+                if modifiers.iter().any(|modifier| {
+                    !matches!(
+                        modifier,
+                        Modifier::LeftShift | Modifier::RightShift | Modifier::RightAlt
+                    )
+                }) {
+                    return None;
+                }
+                let output = self.output_label_for(*key, shifted, altgr)?;
+                let mut modifiers = Vec::new();
+                if shifted {
+                    modifiers.push("Mayús");
+                }
+                if altgr {
+                    modifiers.push("AltGr");
+                }
+                let combo = if modifiers.is_empty() {
+                    key.label()
+                } else {
+                    format!("{} + {}", modifiers.join(" + "), key.label())
+                };
+                Some(format!("{combo} → {output}"))
             }
+            Behavior::Modifier {
+                modifier: Modifier::RightAlt,
+            } if self.uses_altgr() => Some("AltGr: capa de símbolos de la distribución".into()),
+            Behavior::ModTap { key, .. } | Behavior::LayerTap { key, .. } => self
+                .output_label_for(*key, false, false)
+                .map(|value| format!("Al tocar: {} → {value}", key.label())),
             _ => None,
         }
     }
@@ -276,6 +340,22 @@ impl Modifier {
             Self::RightGui => "GUI der.",
         }
     }
+
+    pub fn label_for_layout(self, layout: SystemKeyboardLayout) -> &'static str {
+        if self == Self::RightAlt && layout.uses_altgr() {
+            "AltGr (Alt der.)"
+        } else {
+            self.label()
+        }
+    }
+
+    pub fn short_label_for_layout(self, layout: SystemKeyboardLayout) -> &'static str {
+        if self == Self::RightAlt && layout.uses_altgr() {
+            "AltGr"
+        } else {
+            self.label()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,6 +443,14 @@ impl Behavior {
         }
     }
     pub fn label(&self, layers: &[Layer]) -> String {
+        self.label_for_layout(layers, SystemKeyboardLayout::Us)
+    }
+
+    pub fn label_for_layout(
+        &self,
+        layers: &[Layer],
+        system_layout: SystemKeyboardLayout,
+    ) -> String {
         let layer_name = |id: &u32| {
             layers
                 .iter()
@@ -373,19 +461,23 @@ impl Behavior {
             Self::None => "—".into(),
             Self::Transparent => "TRNS".into(),
             Self::Key { key } => key.label(),
-            Self::Modifier { modifier } => modifier.label().into(),
+            Self::Modifier { modifier } => modifier.label_for_layout(system_layout).into(),
             Self::Modified { key, modifiers } => format!(
                 "{}+{}",
                 modifiers
                     .iter()
-                    .map(|m| m.label())
+                    .map(|m| m.short_label_for_layout(system_layout))
                     .collect::<Vec<_>>()
                     .join("+"),
                 key.label()
             ),
             Self::Momentary { layer } => format!("MO\n{}", layer_name(layer)),
             Self::Toggle { layer } => format!("TG\n{}", layer_name(layer)),
-            Self::ModTap { key, modifier } => format!("{} / {}", key.label(), modifier.label()),
+            Self::ModTap { key, modifier } => format!(
+                "{} / {}",
+                key.label(),
+                modifier.label_for_layout(system_layout)
+            ),
             Self::LayerTap { key, layer } => format!("{} / {}", key.label(), layer_name(layer)),
             Self::Media { action } => action.label().into(),
         }
