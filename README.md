@@ -54,7 +54,7 @@ La escritura utiliza un archivo temporal en el mismo directorio y reemplazo ató
 
 Catálogo local de Corne rev1 y Planck rev6 normalizado desde una revisión fija oficial de QMK, con fuentes en `catalog/qmk.json`. No es un catálogo completo ni un importador general de QMK.
 
-**Teclados conectados** enumera al iniciar las interfaces HID que se anuncian como teclado, actualiza la lista automáticamente cada tres segundos y permite volver a buscarlas en cualquier momento. La detección solo consulta descriptores: no abre dispositivos ni envía informes. Cruza VID/PID y nombres con el catálogo, pero una coincidencia USB no confirma el firmware; las interfaces desconocidas se muestran como tales y la edición local sigue disponible. El filtrado HID de esta fase solo incluye la colección estándar de teclado, no detecta modos bootloader ni dispositivos que expongan únicamente una colección propietaria.
+**Teclados conectados** enumera al iniciar las interfaces HID que se anuncian como teclado, actualiza la lista automáticamente cada tres segundos y permite volver a buscarlas en cualquier momento. La detección solo consulta descriptores: no abre dispositivos ni envía informes. Cruza VID/PID y nombres con el catálogo, pero una coincidencia USB no confirma el firmware; las interfaces desconocidas se muestran como tales y la edición local sigue disponible. Las interfaces con el mismo VID, PID y número de serie se agrupan; si falta el serial, se mantienen separadas para no confundir dos teclados idénticos. El filtrado HID de esta fase solo incluye la colección estándar de teclado, no detecta modos bootloader ni dispositivos que expongan únicamente una colección propietaria.
 
 En **Demostración de detección** se pueden probar coincidencia USB, confirmación simulada, datos incompletos, teclado desconocido y desconexión. La selección visual de un modelo no confirma el dispositivo ni autoriza una actualización.
 
@@ -101,4 +101,4 @@ Las pruebas cubren geometría, layouts, catálogo, identificación y desconexió
 
 ## Siguientes fases
 
-Agrupación de interfaces HID por dispositivo físico; negociación de protocolos VIA/Vial/ZMK y lectura/escritura con vista previa, copia de seguridad y verificación. Después, flasheo QMK guiado con selección explícita de dispositivo y mecanismo de recuperación, y composición/exportación IPS. La detección actual es solo lectura: no hay escritura USB, flasheo ni transmisión de imágenes.
+Agrupación de interfaces HID sin número de serie mediante identificadores físicos específicos de cada sistema; negociación de protocolos VIA/Vial/ZMK y lectura/escritura con vista previa, copia de seguridad y verificación. Después, flasheo QMK guiado con selección explícita de dispositivo y mecanismo de recuperación, y composición/exportación IPS. La detección actual es solo lectura: no hay escritura USB, flasheo ni transmisión de imágenes.

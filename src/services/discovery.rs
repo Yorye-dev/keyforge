@@ -1,5 +1,6 @@
 use crate::domain::devices::*;
 use hidapi::{DeviceInfo, HidApi};
+use std::collections::HashMap;
 
 pub trait DeviceDiscoveryService {
     fn discover(&self) -> Result<Vec<DiscoveredDevice>, DiscoveryError>;
@@ -92,11 +93,12 @@ impl DeviceDiscoveryService for HidDiscovery {
     fn discover(&self) -> Result<Vec<DiscoveredDevice>, DiscoveryError> {
         let api = HidApi::new()
             .map_err(|error| DiscoveryError(format!("No se pudo iniciar HID: {error}")))?;
-        Ok(api
+        let devices = api
             .device_list()
             .enumerate()
             .filter_map(|(index, info)| hid_keyboard_record(index, info))
-            .collect())
+            .collect();
+        Ok(group_hid_devices(devices))
     }
 }
 
@@ -155,6 +157,47 @@ fn discovered_keyboard(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
     })
 }
 
+fn group_hid_devices(devices: Vec<DiscoveredDevice>) -> Vec<DiscoveredDevice> {
+    let mut grouped = Vec::new();
+    let mut serial_groups = HashMap::new();
+    for mut device in devices {
+        let Some(serial) = device
+            .serial
+            .as_deref()
+            .map(str::trim)
+            .filter(|serial| !serial.is_empty())
+            .map(str::to_owned)
+        else {
+            grouped.push(device);
+            continue;
+        };
+        let key = (device.vendor_id, device.product_id, serial);
+        let Some(&group_index) = serial_groups.get(&key) else {
+            serial_groups.insert(key, grouped.len());
+            grouped.push(device);
+            continue;
+        };
+        let group = &mut grouped[group_index];
+        if group.manufacturer.is_none() {
+            group.manufacturer = device.manufacturer.take();
+        }
+        if group.product.is_none() {
+            group.product = device.product.take();
+        }
+        for interface in device.interfaces {
+            let already_present = group.interfaces.iter().any(|existing| {
+                existing.number == interface.number
+                    && existing.usage_page == interface.usage_page
+                    && existing.usage_id == interface.usage_id
+            });
+            if !already_present {
+                group.interfaces.push(interface);
+            }
+        }
+    }
+    grouped
+}
+
 #[cfg(test)]
 mod hid_tests {
     use super::*;
@@ -201,5 +244,44 @@ mod hid_tests {
             usage_id: 0x0074,
         });
         assert!(device.is_none());
+    }
+
+    #[test]
+    fn interfaces_with_matching_serial_and_usb_ids_are_grouped() {
+        let group = group_hid_devices(vec![
+            keyboard_record(0, Some("shared"), 0),
+            keyboard_record(1, Some("shared"), 1),
+        ]);
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].interfaces.len(), 2);
+        assert_eq!(group[0].serial.as_deref(), Some("shared"));
+    }
+
+    #[test]
+    fn interfaces_without_serial_are_kept_separate() {
+        let group = group_hid_devices(vec![
+            keyboard_record(0, None, 0),
+            keyboard_record(1, None, 1),
+        ]);
+        assert_eq!(group.len(), 2);
+    }
+
+    fn keyboard_record(
+        index: usize,
+        serial: Option<&str>,
+        interface_number: i32,
+    ) -> DiscoveredDevice {
+        discovered_keyboard(HidDeviceRecord {
+            index,
+            vendor_id: 0x4653,
+            product_id: 1,
+            manufacturer: Some("foostan".into()),
+            product: Some("Corne".into()),
+            serial: serial.map(str::to_owned),
+            interface_number,
+            usage_page: 0x01,
+            usage_id: 0x06,
+        })
+        .unwrap()
     }
 }

@@ -698,15 +698,15 @@ impl KeyboardApp {
                         }
                         ui.collapsing("Datos USB", |ui| {
                             ui.monospace(format!(
-                                "VID:PID {:04X}:{:04X} · interfaz {}",
+                                "VID:PID {:04X}:{:04X} · {} interfaz(es)",
                                 device.vendor_id,
                                 device.product_id,
-                                device.interfaces.first().map_or(-1, |interface| interface.number)
+                                device.interfaces.len()
                             ));
-                            if let Some(interface) = device.interfaces.first() {
+                            for interface in &device.interfaces {
                                 ui.monospace(format!(
-                                    "Usage Page {:04X} · Usage {:04X}",
-                                    interface.usage_page, interface.usage_id
+                                    "Interfaz {} · Usage Page {:04X} · Usage {:04X}",
+                                    interface.number, interface.usage_page, interface.usage_id
                                 ));
                             }
                             ui.label(format!(
