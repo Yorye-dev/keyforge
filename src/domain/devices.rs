@@ -39,6 +39,8 @@ pub struct HidInterface {
     pub number: i32,
     pub usage_page: u16,
     pub usage_id: u16,
+    /// Opaque OS path used only when the user explicitly probes a protocol.
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone)]

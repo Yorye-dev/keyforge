@@ -58,6 +58,7 @@ impl DeviceDiscoveryService for SimulatedDiscovery {
                 number: 0,
                 usage_page: 1,
                 usage_id: 6,
+                path: None,
             }],
             bootloader_mode: None,
             simulated: true,
@@ -98,9 +99,16 @@ impl DeviceDiscoveryService for HidDiscovery {
         let devices = api
             .device_list()
             .enumerate()
-            .filter_map(|(index, info)| hid_keyboard_record(index, info))
+            .filter_map(|(index, info)| hid_interface_record(index, info))
             .collect();
-        Ok(group_hid_devices(devices))
+        Ok(group_hid_devices(devices)
+            .into_iter()
+            .filter(|device| {
+                device.interfaces.iter().any(|interface| {
+                    is_keyboard_collection(interface.usage_page, interface.usage_id)
+                })
+            })
+            .collect())
     }
 }
 
@@ -108,11 +116,17 @@ fn is_keyboard_collection(usage_page: u16, usage_id: u16) -> bool {
     usage_page == 0x01 && usage_id == 0x06
 }
 
-fn hid_keyboard_record(index: usize, info: &DeviceInfo) -> Option<DiscoveredDevice> {
-    if !is_keyboard_collection(info.usage_page(), info.usage()) {
+pub fn is_via_raw_hid_interface(usage_page: u16, usage_id: u16) -> bool {
+    usage_page == 0xFF60 && usage_id == 0x61
+}
+
+fn hid_interface_record(index: usize, info: &DeviceInfo) -> Option<DiscoveredDevice> {
+    if !is_keyboard_collection(info.usage_page(), info.usage())
+        && !is_via_raw_hid_interface(info.usage_page(), info.usage())
+    {
         return None;
     }
-    discovered_keyboard(HidDeviceRecord {
+    discovered_hid_interface(HidDeviceRecord {
         index,
         vendor_id: info.vendor_id(),
         product_id: info.product_id(),
@@ -120,6 +134,7 @@ fn hid_keyboard_record(index: usize, info: &DeviceInfo) -> Option<DiscoveredDevi
         product: info.product_string().map(str::to_owned),
         serial: info.serial_number().map(str::to_owned),
         physical_id: physical_id::for_hid_path(info.path(), info.vendor_id(), info.product_id()),
+        path: info.path().to_str().ok().map(str::to_owned),
         interface_number: info.interface_number(),
         usage_page: info.usage_page(),
         usage_id: info.usage(),
@@ -134,13 +149,16 @@ struct HidDeviceRecord {
     product: Option<String>,
     serial: Option<String>,
     physical_id: Option<String>,
+    path: Option<String>,
     interface_number: i32,
     usage_page: u16,
     usage_id: u16,
 }
 
-fn discovered_keyboard(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
-    if !is_keyboard_collection(record.usage_page, record.usage_id) {
+fn discovered_hid_interface(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
+    if !is_keyboard_collection(record.usage_page, record.usage_id)
+        && !is_via_raw_hid_interface(record.usage_page, record.usage_id)
+    {
         return None;
     }
     Some(DiscoveredDevice {
@@ -158,6 +176,7 @@ fn discovered_keyboard(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
             number: record.interface_number,
             usage_page: record.usage_page,
             usage_id: record.usage_id,
+            path: record.path,
         }],
         bootloader_mode: None,
         simulated: false,
@@ -245,11 +264,13 @@ mod hid_tests {
         assert!(is_keyboard_collection(0x01, 0x06));
         assert!(!is_keyboard_collection(0x01, 0x02));
         assert!(!is_keyboard_collection(0xff31, 0x0074));
+        assert!(is_via_raw_hid_interface(0xff60, 0x61));
+        assert!(!is_via_raw_hid_interface(0xff31, 0x61));
     }
 
     #[test]
     fn real_hid_records_never_claim_protocol_confirmation() {
-        let device = discovered_keyboard(HidDeviceRecord {
+        let device = discovered_hid_interface(HidDeviceRecord {
             index: 2,
             vendor_id: 0x4653,
             product_id: 1,
@@ -257,6 +278,7 @@ mod hid_tests {
             product: Some("Corne".into()),
             serial: Some("test-serial".into()),
             physical_id: None,
+            path: None,
             interface_number: 1,
             usage_page: 0x01,
             usage_id: 0x06,
@@ -271,7 +293,7 @@ mod hid_tests {
 
     #[test]
     fn vendor_hid_interfaces_are_not_mislabeled_as_keyboards() {
-        let device = discovered_keyboard(HidDeviceRecord {
+        let device = discovered_hid_interface(HidDeviceRecord {
             index: 0,
             vendor_id: 0x4653,
             product_id: 1,
@@ -279,6 +301,7 @@ mod hid_tests {
             product: None,
             serial: None,
             physical_id: None,
+            path: None,
             interface_number: 0,
             usage_page: 0xff31,
             usage_id: 0x0074,
@@ -345,6 +368,29 @@ mod hid_tests {
         assert_eq!(group.len(), 2);
     }
 
+    #[test]
+    fn via_raw_interface_is_joined_to_its_keyboard_without_becoming_a_keyboard() {
+        let mut raw = keyboard_record_with_physical_id(1, None, Some("usb:port-1"), 2);
+        raw.interfaces[0].usage_page = 0xff60;
+        raw.interfaces[0].usage_id = 0x61;
+        raw.interfaces[0].path = Some("hidraw-path".into());
+        let group = group_hid_devices(vec![
+            keyboard_record_with_physical_id(0, None, Some("usb:port-1"), 0),
+            raw,
+        ]);
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].interfaces.len(), 2);
+        assert!(group[0].interfaces.iter().any(|interface| {
+            is_via_raw_hid_interface(interface.usage_page, interface.usage_id)
+                && interface.path.as_deref() == Some("hidraw-path")
+        }));
+        assert!(
+            group[0].interfaces.iter().any(|interface| {
+                is_keyboard_collection(interface.usage_page, interface.usage_id)
+            })
+        );
+    }
+
     fn keyboard_record(
         index: usize,
         serial: Option<&str>,
@@ -359,7 +405,7 @@ mod hid_tests {
         physical_id: Option<&str>,
         interface_number: i32,
     ) -> DiscoveredDevice {
-        discovered_keyboard(HidDeviceRecord {
+        discovered_hid_interface(HidDeviceRecord {
             index,
             vendor_id: 0x4653,
             product_id: 1,
@@ -367,6 +413,7 @@ mod hid_tests {
             product: Some("Corne".into()),
             serial: serial.map(str::to_owned),
             physical_id: physical_id.map(str::to_owned),
+            path: None,
             interface_number,
             usage_page: 0x01,
             usage_id: 0x06,

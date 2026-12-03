@@ -4,7 +4,7 @@ use crate::{
     services::{
         QmkMetadataRepository,
         capabilities::{DeviceCapabilitiesService, FirmwareCompatibilityService},
-        discovery::DemoScenario,
+        discovery::{DemoScenario, is_via_raw_hid_interface},
         editor::KeymapEditor,
         file_jobs::{FileJob, FileOutcome, FileRequest, QmkToolsCheck},
         identification::KeyboardIdentificationService,
@@ -13,7 +13,32 @@ use crate::{
     ui::{editor::EditorPanel, keyboard},
 };
 use eframe::egui;
-use std::path::PathBuf;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use crate::services::via::ViaProbeTarget;
+
+struct ViaProbeStatus {
+    vendor_id: u16,
+    product_id: u16,
+    serial: Option<String>,
+    physical_id: Option<String>,
+    checked_at: Instant,
+    result: Result<u16, String>,
+}
+
+impl ViaProbeStatus {
+    fn matches(&self, target: &ViaProbeTarget) -> bool {
+        self.vendor_id == target.vendor_id
+            && self.product_id == target.product_id
+            && self.serial == target.serial
+            && self.physical_id == target.physical_id
+            && self.checked_at.elapsed() < Duration::from_secs(30)
+    }
+}
 
 enum Transition {
     Layout(Box<Layout>, Option<String>),
@@ -58,6 +83,7 @@ pub struct KeyboardApp {
     hid_devices: Vec<DiscoveredDevice>,
     hid_scan_error: Option<String>,
     hid_next_scan: std::time::Instant,
+    via_probe_results: HashMap<String, ViaProbeStatus>,
 }
 
 impl Default for KeyboardApp {
@@ -116,6 +142,7 @@ impl KeyboardApp {
             hid_devices: Vec::new(),
             hid_scan_error: None,
             hid_next_scan: std::time::Instant::now() + std::time::Duration::from_secs(3),
+            via_probe_results: HashMap::new(),
         }
     }
     fn dirty(&self) -> bool {
@@ -137,6 +164,7 @@ impl KeyboardApp {
             FileRequest::OpenProfile => "Selecciona un perfil de Keyforge…".into(),
             FileRequest::OpenLayout => "Selecciona un layout…".into(),
             FileRequest::SaveProfile(_) => "Guarda el perfil de Keyforge…".into(),
+            FileRequest::ProbeVia(_) => "Comprobando VIA (solo consulta)…".into(),
             _ => "Procesando…".into(),
         };
         match FileJob::start(request) {
@@ -410,6 +438,19 @@ impl KeyboardApp {
             }
             Ok(FileOutcome::QmkToolsChecked(_)) => {}
             Ok(FileOutcome::HidDevices(_)) => {}
+            Ok(FileOutcome::ViaProbed { target, result }) => {
+                self.via_probe_results.insert(
+                    target.path.clone(),
+                    ViaProbeStatus {
+                        vendor_id: target.vendor_id,
+                        product_id: target.product_id,
+                        serial: target.serial,
+                        physical_id: target.physical_id,
+                        checked_at: Instant::now(),
+                        result,
+                    },
+                );
+            }
             Ok(FileOutcome::Layout(layout)) => {
                 self.execute(Transition::Layout(Box::new(layout), None), ctx)
             }
@@ -657,6 +698,7 @@ impl KeyboardApp {
         let mut scan_again = false;
         let mut requested_layout = None;
         let mut open_model_gallery = false;
+        let mut requested_via_probe = None;
         ui.collapsing("Teclados conectados", |ui| {
             ui.small("La lista se actualiza automáticamente.");
             ui.horizontal(|ui| {
@@ -684,6 +726,30 @@ impl KeyboardApp {
             if let Some(catalog) = &self.discovery.catalog {
                 for device in &self.hid_devices {
                     let identity = KeyboardIdentificationService::identify(device, catalog);
+                    let via_target = (!device.simulated)
+                        .then(|| {
+                            device.interfaces.iter().find_map(|interface| {
+                                (is_via_raw_hid_interface(
+                                    interface.usage_page,
+                                    interface.usage_id,
+                                ))
+                                .then_some(interface.path.as_ref())
+                                .flatten()
+                                .map(|path| ViaProbeTarget {
+                                    device_label: device
+                                        .product
+                                        .clone()
+                                        .filter(|value| !value.trim().is_empty())
+                                        .unwrap_or_else(|| "Teclado HID".into()),
+                                    path: path.clone(),
+                                    vendor_id: device.vendor_id,
+                                    product_id: device.product_id,
+                                    serial: device.serial.clone(),
+                                    physical_id: device.physical_id.clone(),
+                                })
+                            })
+                        })
+                        .flatten();
                     ui.group(|ui| {
                         ui.strong(
                             device
@@ -724,6 +790,46 @@ impl KeyboardApp {
                         {
                             open_model_gallery = true;
                         }
+                        if let Some(target) = &via_target {
+                            let probe_status = self
+                                .via_probe_results
+                                .get(&target.path)
+                                .filter(|result| result.matches(target));
+                            let button_label = if probe_status.is_some() {
+                                "Volver a comprobar VIA"
+                            } else {
+                                "Comprobar VIA (solo consulta)"
+                            };
+                            if ui
+                                .add_enabled(
+                                    self.job.is_none() && !self.hid_scanning,
+                                    egui::Button::new(button_label),
+                                )
+                                .on_hover_text(
+                                    "Abre solo la interfaz Raw HID seleccionada y consulta la versión. No lee ni cambia el keymap.",
+                                )
+                                .clicked()
+                            {
+                                requested_via_probe = Some(target.clone());
+                            }
+                            ui.small("Esta consulta no lee ni modifica las teclas guardadas en el teclado.");
+                            if let Some(result) = probe_status {
+                                match &result.result {
+                                    Ok(version) => {
+                                        ui.colored_label(
+                                            egui::Color32::LIGHT_GREEN,
+                                            format!("VIA respondió · protocolo {version} · modelo y keymap aún sin confirmar."),
+                                        );
+                                    }
+                                    Err(error) => {
+                                        ui.colored_label(
+                                            egui::Color32::YELLOW,
+                                            format!("No se confirmó VIA: {error}"),
+                                        );
+                                    }
+                                }
+                            }
+                        }
                         ui.collapsing("Datos USB", |ui| {
                             ui.monospace(format!(
                                 "VID:PID {:04X}:{:04X} · {} interfaz(es)",
@@ -757,6 +863,9 @@ impl KeyboardApp {
                 Transition::Layout(Box::new(layout), Some(model_id)),
                 ui.ctx(),
             );
+        }
+        if let Some(target) = requested_via_probe {
+            self.start(FileRequest::ProbeVia(target));
         }
         ui.collapsing("Demostración de detección", |ui| {
             ui.label("Sin conexión USB real");

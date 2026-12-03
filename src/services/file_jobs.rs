@@ -6,6 +6,7 @@ use crate::{
         profiles, qmk,
     },
     services::discovery::{DeviceDiscoveryService, HidDiscovery},
+    services::via::{self, ViaProbeTarget},
 };
 use std::{
     fs,
@@ -23,6 +24,7 @@ pub enum FileRequest {
     CompileQmkKeymap(Box<Profile>),
     CheckQmkTools,
     DiscoverHid,
+    ProbeVia(ViaProbeTarget),
     OpenLayout,
     ListLibrary {
         archived: bool,
@@ -52,9 +54,16 @@ pub enum FileOutcome {
     Saved(PathBuf),
     QmkImported(Box<Profile>, PathBuf),
     QmkSaved(PathBuf),
-    QmkCompiled { success: bool, output: String },
+    QmkCompiled {
+        success: bool,
+        output: String,
+    },
     QmkToolsChecked(QmkToolsCheck),
     HidDevices(Vec<DiscoveredDevice>),
+    ViaProbed {
+        target: ViaProbeTarget,
+        result: Result<u16, String>,
+    },
     Cancelled,
     LibraryItems(Vec<LibraryItem>),
     LibrarySaved(LibraryItem),
@@ -162,6 +171,10 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
             .discover()
             .map(FileOutcome::HidDevices)
             .map_err(|error| error.to_string()),
+        FileRequest::ProbeVia(target) => {
+            let result = via::probe_hid_target(&target);
+            Ok(FileOutcome::ViaProbed { target, result })
+        }
         FileRequest::ListLibrary { archived } => {
             let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
             library
