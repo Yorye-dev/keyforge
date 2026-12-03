@@ -6,7 +6,13 @@ use crate::{
         profiles, qmk,
     },
 };
-use std::{fs, path::PathBuf, process::Command, sync::mpsc, thread};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::mpsc,
+    thread,
+};
 
 pub enum FileRequest {
     OpenProfile,
@@ -14,6 +20,7 @@ pub enum FileRequest {
     ImportQmkKeymap(Box<Profile>),
     ExportQmkKeymap(Box<Profile>),
     CompileQmkKeymap(Box<Profile>),
+    CheckQmkTools,
     OpenLayout,
     ListLibrary {
         archived: bool,
@@ -44,6 +51,7 @@ pub enum FileOutcome {
     QmkImported(Box<Profile>, PathBuf),
     QmkSaved(PathBuf),
     QmkCompiled { success: bool, output: String },
+    QmkToolsChecked(QmkToolsCheck),
     Cancelled,
     LibraryItems(Vec<LibraryItem>),
     LibrarySaved(LibraryItem),
@@ -52,6 +60,20 @@ pub enum FileOutcome {
     LibraryRenamed(LibraryItem),
     LibraryArchived(LibraryItem),
     LibraryRestored(LibraryItem),
+}
+
+#[derive(Debug)]
+pub struct QmkToolsCheck {
+    pub cli_available: bool,
+    pub doctor_success: bool,
+    pub version: String,
+    pub details: String,
+}
+
+#[derive(Clone, Debug)]
+enum QmkLauncher {
+    Path,
+    WindowsMsys(PathBuf),
 }
 pub struct FileJob {
     receiver: mpsc::Receiver<Result<FileOutcome, String>>,
@@ -132,6 +154,7 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
             None => Ok(FileOutcome::Cancelled),
         },
         FileRequest::CompileQmkKeymap(profile) => compile_qmk_keymap(&profile),
+        FileRequest::CheckQmkTools => Ok(FileOutcome::QmkToolsChecked(check_qmk_tools())),
         FileRequest::ListLibrary { archived } => {
             let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
             library
@@ -203,17 +226,11 @@ fn compile_qmk_keymap(profile: &Profile) -> Result<FileOutcome, String> {
     fs::write(&json_path, json)
         .map_err(|error| format!("No se pudo escribir el JSON temporal para QMK: {error}"))?;
 
-    let result = Command::new("qmk")
-        .arg("compile")
-        .arg(&json_path)
-        .output()
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                "No se encontró QMK CLI (`qmk`). Prepara QMK y haz que `qmk` esté disponible en PATH; Keyforge no instala herramientas.".to_owned()
-            } else {
-                format!("No se pudo iniciar QMK CLI: {error}")
-            }
-        })?;
+    let launcher = detect_qmk_launcher().map_err(|error| {
+        format!("No se encontró QMK CLI. Abre «Preparar QMK» para ver los pasos: {error}")
+    })?;
+    let result = run_qmk(&launcher, &["compile"], Some(&json_path))
+        .map_err(|error| format!("No se pudo iniciar QMK CLI: {error}"))?;
 
     let stdout = String::from_utf8_lossy(&result.stdout);
     let stderr = String::from_utf8_lossy(&result.stderr);
@@ -243,4 +260,122 @@ fn compile_qmk_keymap(profile: &Profile) -> Result<FileOutcome, String> {
         success: result.status.success(),
         output,
     })
+}
+
+fn check_qmk_tools() -> QmkToolsCheck {
+    let launcher = match detect_qmk_launcher() {
+        Ok(launcher) => launcher,
+        Err(details) => {
+            return QmkToolsCheck {
+                cli_available: false,
+                doctor_success: false,
+                version: String::new(),
+                details,
+            };
+        }
+    };
+    let version = run_qmk(&launcher, &["--version"], None)
+        .ok()
+        .map(|output| combined_output(&output))
+        .unwrap_or_else(|| "QMK CLI encontrada, pero no se pudo leer su versión.".into());
+    let doctor = run_qmk(&launcher, &["doctor", "-n"], None);
+    match doctor {
+        Ok(output) => QmkToolsCheck {
+            cli_available: true,
+            doctor_success: output.status.success(),
+            version,
+            details: combined_output(&output),
+        },
+        Err(error) => QmkToolsCheck {
+            cli_available: true,
+            doctor_success: false,
+            version,
+            details: format!("No se pudo ejecutar el diagnóstico de QMK: {error}"),
+        },
+    }
+}
+
+fn detect_qmk_launcher() -> Result<QmkLauncher, String> {
+    if let Ok(output) = Command::new("qmk").arg("--version").output()
+        && output.status.success()
+    {
+        return Ok(QmkLauncher::Path);
+    }
+
+    if cfg!(windows) {
+        let mut roots = Vec::new();
+        if let Some(root) = std::env::var_os("QMK_MSYS") {
+            roots.push(PathBuf::from(root));
+        }
+        roots.push(PathBuf::from(r"C:\QMK_MSYS"));
+        for root in roots {
+            let bash = root.join("usr").join("bin").join("bash.exe");
+            if !bash.is_file() {
+                continue;
+            }
+            if let Ok(output) = Command::new(&bash)
+                .args(["--login", "-c", "qmk --version"])
+                .output()
+                && output.status.success()
+            {
+                return Ok(QmkLauncher::WindowsMsys(bash));
+            }
+        }
+        Err("Revisé el PATH y la ubicación habitual de QMK MSYS (C:\\QMK_MSYS).".into())
+    } else {
+        Err("Revisé el PATH del sistema.".into())
+    }
+}
+
+fn run_qmk(
+    launcher: &QmkLauncher,
+    args: &[&str],
+    configurator_json: Option<&Path>,
+) -> std::io::Result<Output> {
+    match launcher {
+        QmkLauncher::Path => {
+            let mut command = Command::new("qmk");
+            command.args(args);
+            if let Some(path) = configurator_json {
+                command.arg(path);
+            }
+            command.output()
+        }
+        QmkLauncher::WindowsMsys(bash) => {
+            let mut command = Command::new(bash);
+            command.args(["--login", "-c"]);
+            if configurator_json.is_some() {
+                command.arg(r#"qmk "$@" "$(cygpath -u "$KEYFORGE_QMK_INPUT_JSON")""#);
+                command.arg("keyforge-qmk");
+                command.args(args);
+                if let Some(path) = configurator_json {
+                    command.env("KEYFORGE_QMK_INPUT_JSON", path);
+                }
+            } else {
+                command.arg("qmk \"$@\"");
+                command.arg("keyforge-qmk");
+                command.args(args);
+            }
+            command.output()
+        }
+    }
+}
+
+fn combined_output(output: &Output) -> String {
+    let mut result = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.is_empty() {
+        if !result.is_empty() && !result.ends_with('\n') {
+            result.push('\n');
+        }
+        result.push_str(&stderr);
+    }
+    if result.trim().is_empty() {
+        format!(
+            "QMK terminó con código {:?} y no mostró salida.",
+            output.status.code()
+        )
+    } else {
+        result
+    }
 }

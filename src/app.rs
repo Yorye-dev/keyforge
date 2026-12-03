@@ -6,7 +6,7 @@ use crate::{
         capabilities::{DeviceCapabilitiesService, FirmwareCompatibilityService},
         discovery::DemoScenario,
         editor::KeymapEditor,
-        file_jobs::{FileJob, FileOutcome, FileRequest},
+        file_jobs::{FileJob, FileOutcome, FileRequest, QmkToolsCheck},
         session::DiscoverySession,
     },
     ui::{editor::EditorPanel, keyboard},
@@ -47,6 +47,11 @@ pub struct KeyboardApp {
     library_name: String,
     qmk_compile_output: Option<(bool, String)>,
     show_qmk_compile_output: bool,
+    qmk_check_job: Option<FileJob>,
+    qmk_checking: bool,
+    qmk_tools: Option<QmkToolsCheck>,
+    qmk_check_error: Option<String>,
+    show_qmk_setup: bool,
 }
 
 impl Default for KeyboardApp {
@@ -69,6 +74,7 @@ impl KeyboardApp {
                     .map_err(|e| e.to_string())
             });
         let error = result.as_ref().err().cloned();
+        let qmk_check_job = FileJob::start(FileRequest::CheckQmkTools).ok();
         Self {
             editor: result.ok(),
             editor_panel: EditorPanel::default(),
@@ -93,6 +99,11 @@ impl KeyboardApp {
             library_name: String::new(),
             qmk_compile_output: None,
             show_qmk_compile_output: false,
+            qmk_checking: qmk_check_job.is_some(),
+            qmk_check_job,
+            qmk_tools: None,
+            qmk_check_error: None,
+            show_qmk_setup: false,
         }
     }
     fn dirty(&self) -> bool {
@@ -216,7 +227,44 @@ impl KeyboardApp {
             }
         }
     }
+    fn start_qmk_check(&mut self) {
+        if self.qmk_check_job.is_some() {
+            return;
+        }
+        self.qmk_checking = true;
+        self.qmk_check_error = None;
+        match FileJob::start(FileRequest::CheckQmkTools) {
+            Ok(job) => self.qmk_check_job = Some(job),
+            Err(error) => {
+                self.qmk_checking = false;
+                self.qmk_check_error = Some(error);
+            }
+        }
+    }
+    fn poll_qmk_check(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.qmk_check_job else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        };
+        self.qmk_check_job = None;
+        self.qmk_checking = false;
+        match result {
+            Ok(FileOutcome::QmkToolsChecked(check)) => {
+                self.qmk_check_error = None;
+                self.qmk_tools = Some(check);
+            }
+            Ok(_) => {
+                self.qmk_check_error =
+                    Some("La comprobación devolvió un resultado inesperado.".into())
+            }
+            Err(error) => self.qmk_check_error = Some(error),
+        }
+    }
     fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_qmk_check(ctx);
         let Some(job) = &self.job else {
             return;
         };
@@ -285,6 +333,7 @@ impl KeyboardApp {
                     );
                 }
             }
+            Ok(FileOutcome::QmkToolsChecked(_)) => {}
             Ok(FileOutcome::Layout(layout)) => {
                 self.execute(Transition::Layout(Box::new(layout), None), ctx)
             }
@@ -457,9 +506,17 @@ impl KeyboardApp {
                 )));
             }
             if ui
-                .add_enabled(self.editor.is_some(), egui::Button::new("Compilar QMK…"))
+                .add_enabled(
+                    self.editor.is_some()
+                        && self.qmk_tools.as_ref().is_some_and(|tools| tools.cli_available),
+                    egui::Button::new("Compilar QMK…"),
+                )
                 .on_hover_text(
-                    "Usa QMK CLI y la toolchain local ya configurada. Compila firmware, pero no lo flashea.",
+                    if self.qmk_tools.as_ref().is_some_and(|tools| tools.cli_available) {
+                        "Compila con QMK localmente, pero no flashea el teclado."
+                    } else {
+                        "Prepara o detecta QMK CLI desde «Preparar QMK…» para habilitar la compilación."
+                    },
                 )
                 .clicked()
                 && let Some(editor) = &self.editor
@@ -467,6 +524,24 @@ impl KeyboardApp {
                 self.start(FileRequest::CompileQmkKeymap(Box::new(
                     editor.profile().clone(),
                 )));
+            }
+            if ui.button("Preparar QMK…").clicked() {
+                self.show_qmk_setup = true;
+            }
+            match (&self.qmk_tools, self.qmk_checking) {
+                (_, true) => {
+                    ui.spinner();
+                    ui.small("Comprobando QMK…");
+                }
+                (Some(tools), false) if tools.cli_available && tools.doctor_success => {
+                    ui.colored_label(egui::Color32::LIGHT_GREEN, "QMK listo");
+                }
+                (Some(tools), false) if tools.cli_available => {
+                    ui.colored_label(egui::Color32::YELLOW, "QMK requiere revisión");
+                }
+                _ => {
+                    ui.colored_label(egui::Color32::GRAY, "QMK no detectado");
+                }
             }
             if ui.button("Cambiar teclado").clicked() {
                 self.show_models = true;
@@ -860,6 +935,105 @@ impl KeyboardApp {
             self.qmk_compile_output = None;
         }
     }
+    fn qmk_setup_window(&mut self, ctx: &egui::Context) {
+        if !self.show_qmk_setup {
+            return;
+        }
+        let mut open = true;
+        let mut check_again = false;
+        let mut close = false;
+        egui::Window::new("Preparar herramientas QMK")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([620.0, 480.0])
+            .show(ctx, |ui| {
+                ui.label("Keyforge comprueba QMK sin instalar, modificar ni flashear nada.");
+                ui.add_space(8.0);
+                if self.qmk_checking {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Buscando QMK CLI y revisando la preparación local…");
+                    });
+                } else if let Some(tools) = &self.qmk_tools {
+                    if tools.cli_available {
+                        ui.colored_label(
+                            if tools.doctor_success {
+                                egui::Color32::LIGHT_GREEN
+                            } else {
+                                egui::Color32::YELLOW
+                            },
+                            if tools.doctor_success {
+                                "QMK CLI está instalada y el diagnóstico terminó correctamente."
+                            } else {
+                                "QMK CLI está instalada; el diagnóstico encontró pasos pendientes."
+                            },
+                        );
+                        ui.label(tools.version.trim());
+                        if !tools.details.trim().is_empty() {
+                            ui.collapsing("Detalles del diagnóstico", |ui| {
+                                egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&tools.details).monospace(),
+                                        )
+                                        .selectable(true),
+                                    );
+                                });
+                            });
+                        }
+                    } else {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "No encontramos QMK CLI. Puedes seguir editando y exportando perfiles localmente.",
+                        );
+                        ui.label(&tools.details);
+                    }
+                } else if let Some(error) = &self.qmk_check_error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                } else {
+                    ui.label("Todavía no se ha comprobado la instalación de QMK.");
+                }
+
+                ui.separator();
+                if cfg!(windows) {
+                    ui.heading("Windows");
+                    ui.label("La opción recomendada por QMK es QMK MSYS, que incluye la CLI y las herramientas de compilación.");
+                    ui.hyperlink_to("Abrir el sitio oficial de QMK MSYS", "https://msys.qmk.fm/");
+                    ui.hyperlink_to(
+                        "Ver la guía oficial de instalación y preparación",
+                        "https://docs.qmk.fm/newbs_getting_started",
+                    );
+                    ui.label("Instálalo desde el sitio oficial y, si es la primera vez, completa su preparación inicial. Después vuelve aquí y pulsa «Comprobar de nuevo».");
+                } else {
+                    ui.heading("Linux");
+                    ui.label("La guía de QMK explica la instalación de QMK CLI y las herramientas necesarias según la distribución.");
+                    ui.hyperlink_to(
+                        "Abrir la guía oficial de instalación y preparación",
+                        "https://docs.qmk.fm/newbs_getting_started",
+                    );
+                    ui.hyperlink_to("Ver opciones de instalación de QMK CLI", "https://docs.qmk.fm/cli");
+                    ui.label("Sigue la guía oficial en tu distribución y vuelve aquí para comprobar el resultado.");
+                }
+                ui.small("Keyforge no ejecuta instaladores ni comandos con privilegios. La compilación solo se habilita cuando QMK CLI responde; no se flashea el teclado.");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.qmk_checking, egui::Button::new("Comprobar de nuevo"))
+                        .clicked()
+                    {
+                        check_again = true;
+                    }
+                    if ui.button("Cerrar").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.show_qmk_setup = open && !close;
+        if check_again {
+            self.start_qmk_check();
+        }
+    }
 }
 impl eframe::App for KeyboardApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -975,5 +1149,6 @@ impl eframe::App for KeyboardApp {
         }
         self.confirm_pending(&ctx);
         self.qmk_compile_window(&ctx);
+        self.qmk_setup_window(&ctx);
     }
 }

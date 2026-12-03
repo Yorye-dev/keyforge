@@ -1,6 +1,6 @@
 # Keyforge
 
-Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas**, **perfiles JSON**, intercambio de keymaps JSON con QMK Configurator y compilación local condicionada a tener QMK CLI preparado. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
+Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas**, **perfiles JSON**, intercambio de keymaps JSON con QMK Configurator y compilación local condicionada a tener QMK CLI preparado. Al iniciar, comprueba QMK y ofrece una guía según el sistema operativo; no instala herramientas por su cuenta. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
 
 ## Ejecutar
 
@@ -46,7 +46,9 @@ La escritura utiliza un archivo temporal en el mismo directorio y reemplazo ató
 
 **Importar QMK…** y **Exportar QMK…** intercambian keymaps JSON con QMK Configurator; no son los perfiles JSON de Keyforge ni archivos `keymap.c`. El perfil debe usar un layout del catálogo QMK, y al importar el `keyboard` y `layout` del archivo deben coincidir con el perfil abierto. Se convierten teclas HID, aliases QMK habituales (incluidos los `ES_*` del mapa español), modificadores, combinaciones, capas momentáneas/alternables, mod-tap, layer-tap y multimedia. Una expresión QMK desconocida se rechaza con la capa y tecla afectadas para no perder asignaciones. La importación conserva la geometría y la distribución de entrada del perfil; QMK JSON no guarda los nombres locales de capa, así que se generan nombres `Base`, `Capa 1`, etc.
 
-**Compilar QMK…** serializa el perfil actual como un JSON temporal y ejecuta `qmk compile <archivo.json>` usando la instalación local de QMK CLI. Requiere que QMK CLI y las herramientas de compilación ya estén configuradas y disponibles en `PATH`; Keyforge no las instala ni solicita privilegios. La salida de QMK se muestra en una ventana (hasta 80.000 caracteres; se avisa si se trunca) y la carpeta temporal del JSON se elimina al terminar. La compilación no conecta ni flashea el teclado; revisa la salida de QMK para localizar el firmware generado.
+**Preparar QMK…** comprueba `qmk --version` y ejecuta `qmk doctor -n` para informar del estado sin aplicar reparaciones. En Windows busca QMK MSYS en `C:\QMK_MSYS` además del `PATH`; en Linux revisa el `PATH`. Si no encuentra la CLI, presenta enlaces a la instalación oficial de QMK MSYS o a la guía de Linux. La instalación y cualquier cambio en el sistema quedan bajo control del usuario.
+
+**Compilar QMK…** serializa el perfil actual como un JSON temporal y ejecuta `qmk compile <archivo.json>` usando la instalación local de QMK CLI. En Windows puede invocar QMK MSYS mediante su shell si está en la ubicación habitual. Requiere CLI y herramientas de compilación configuradas; Keyforge no las instala ni solicita privilegios. La salida de QMK se muestra en una ventana (hasta 80.000 caracteres; se avisa si se trunca) y la carpeta temporal del JSON se elimina al terminar. La compilación no conecta ni flashea el teclado; revisa la salida de QMK para localizar el firmware generado. QMK permite compilar exports del Configurator desde un directorio cualquiera ([comando oficial](https://docs.qmk.fm/cli_commands)).
 
 ## Catálogo y detección
 
