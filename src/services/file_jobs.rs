@@ -6,7 +6,7 @@ use crate::{
         profiles, qmk,
     },
     services::discovery::{DeviceDiscoveryService, HidDiscovery},
-    services::via::{self, ViaProbeTarget},
+    services::via::{self, ViaProbeInfo, ViaProbeTarget},
 };
 use std::{
     fs,
@@ -62,7 +62,7 @@ pub enum FileOutcome {
     HidDevices(Vec<DiscoveredDevice>),
     ViaProbed {
         target: ViaProbeTarget,
-        result: Result<u16, String>,
+        result: Result<ViaProbeInfo, String>,
     },
     Cancelled,
     LibraryItems(Vec<LibraryItem>),

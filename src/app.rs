@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::services::via::ViaProbeTarget;
+use crate::services::via::{ViaProbeInfo, ViaProbeTarget};
 
 struct ViaProbeStatus {
     vendor_id: u16,
@@ -27,7 +27,7 @@ struct ViaProbeStatus {
     serial: Option<String>,
     physical_id: Option<String>,
     checked_at: Instant,
-    result: Result<u16, String>,
+    result: Result<ViaProbeInfo, String>,
 }
 
 impl ViaProbeStatus {
@@ -796,9 +796,9 @@ impl KeyboardApp {
                                 .get(&target.path)
                                 .filter(|result| result.matches(target));
                             let button_label = if probe_status.is_some() {
-                                "Volver a comprobar VIA"
+                                "Volver a consultar VIA"
                             } else {
-                                "Comprobar VIA (solo consulta)"
+                                "Comprobar VIA y capas (solo consulta)"
                             };
                             if ui
                                 .add_enabled(
@@ -806,20 +806,27 @@ impl KeyboardApp {
                                     egui::Button::new(button_label),
                                 )
                                 .on_hover_text(
-                                    "Abre solo la interfaz Raw HID seleccionada y consulta la versión. No lee ni cambia el keymap.",
+                                    "Abre solo la interfaz Raw HID seleccionada, consulta la versión y, si el protocolo lo admite, el número de capas. No lee ni cambia el keymap.",
                                 )
                                 .clicked()
                             {
                                 requested_via_probe = Some(target.clone());
                             }
-                            ui.small("Esta consulta no lee ni modifica las teclas guardadas en el teclado.");
+                            ui.small("Consulta la versión y el número de capas, pero no descarga ni modifica las teclas guardadas.");
                             if let Some(result) = probe_status {
                                 match &result.result {
-                                    Ok(version) => {
+                                    Ok(info) => {
                                         ui.colored_label(
                                             egui::Color32::LIGHT_GREEN,
-                                            format!("VIA respondió · protocolo {version} · modelo y keymap aún sin confirmar."),
+                                            format!("VIA respondió · protocolo {} · modelo y keymap aún sin confirmar.", info.protocol_version),
                                         );
+                                        if let Some(layer_count) = info.layer_count {
+                                            ui.small(format!("Capacidad de keymap dinámico: {layer_count} capas."));
+                                        } else if let Some(error) = &info.layer_count_error {
+                                            ui.small(format!("No se pudo consultar el número de capas: {error}"));
+                                        } else {
+                                            ui.small("Esta versión del protocolo no consulta el número de capas dinámicas.");
+                                        }
                                     }
                                     Err(error) => {
                                         ui.colored_label(

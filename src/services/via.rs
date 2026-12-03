@@ -5,8 +5,17 @@ use std::ffi::CString;
 pub const RAW_HID_USAGE_PAGE: u16 = 0xFF60;
 pub const RAW_HID_USAGE: u16 = 0x61;
 const GET_PROTOCOL_VERSION: u8 = 0x01;
+const DYNAMIC_KEYMAP_GET_LAYER_COUNT: u8 = 0x11;
+const PROTOCOL_BETA: u16 = 8;
 const REPORT_LEN_WITH_ID: usize = 33;
 const PROBE_TIMEOUT_MS: i32 = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViaProbeInfo {
+    pub protocol_version: u16,
+    pub layer_count: Option<u8>,
+    pub layer_count_error: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct ViaProbeTarget {
@@ -26,7 +35,7 @@ pub trait ViaTransport {
     ) -> Result<Vec<u8>, String>;
 }
 
-pub fn probe_hid_target(target: &ViaProbeTarget) -> Result<u16, String> {
+pub fn probe_hid_target(target: &ViaProbeTarget) -> Result<ViaProbeInfo, String> {
     let path = CString::new(target.path.as_bytes())
         .map_err(|_| "La ruta HID del teclado no es válida.".to_owned())?;
     let api = HidApi::new().map_err(|error| format!("No se pudo iniciar HID: {error}"))?;
@@ -61,7 +70,7 @@ pub fn probe_hid_target(target: &ViaProbeTarget) -> Result<u16, String> {
     }
 
     let mut transport = HidViaTransport(&device);
-    probe_protocol_version(&mut transport)
+    probe_capabilities(&mut transport)
 }
 
 pub fn probe_protocol_version(transport: &mut impl ViaTransport) -> Result<u16, String> {
@@ -70,6 +79,43 @@ pub fn probe_protocol_version(transport: &mut impl ViaTransport) -> Result<u16, 
     request[1] = GET_PROTOCOL_VERSION;
     let response = transport.exchange(&request, PROBE_TIMEOUT_MS)?;
     parse_protocol_version_response(&response)
+}
+
+fn probe_capabilities(transport: &mut impl ViaTransport) -> Result<ViaProbeInfo, String> {
+    let protocol_version = probe_protocol_version(transport)?;
+    if protocol_version < PROTOCOL_BETA {
+        return Ok(ViaProbeInfo {
+            protocol_version,
+            layer_count: None,
+            layer_count_error: None,
+        });
+    }
+
+    match probe_layer_count(transport) {
+        Ok(layer_count) => Ok(ViaProbeInfo {
+            protocol_version,
+            layer_count: Some(layer_count),
+            layer_count_error: None,
+        }),
+        Err(error) => Ok(ViaProbeInfo {
+            protocol_version,
+            layer_count: None,
+            layer_count_error: Some(error),
+        }),
+    }
+}
+
+fn probe_layer_count(transport: &mut impl ViaTransport) -> Result<u8, String> {
+    let mut request = [0; REPORT_LEN_WITH_ID];
+    request[1] = DYNAMIC_KEYMAP_GET_LAYER_COUNT;
+    let response = transport.exchange(&request, PROBE_TIMEOUT_MS)?;
+    if response.len() < 2 || response[0] != DYNAMIC_KEYMAP_GET_LAYER_COUNT {
+        return Err("La interfaz VIA no devolvió un número de capas válido.".into());
+    }
+    if response[1] == 0 {
+        return Err("La interfaz VIA indicó cero capas dinámicas.".into());
+    }
+    Ok(response[1])
 }
 
 fn parse_protocol_version_response(response: &[u8]) -> Result<u16, String> {
@@ -94,9 +140,9 @@ impl ViaTransport for HidViaTransport<'_> {
         let written = self
             .0
             .write(request)
-            .map_err(|_| "No se pudo enviar la consulta de versión VIA.".to_owned())?;
+            .map_err(|_| "No se pudo enviar la consulta VIA.".to_owned())?;
         if written != request.len() {
-            return Err("La consulta de versión VIA quedó incompleta.".into());
+            return Err("La consulta VIA quedó incompleta.".into());
         }
         let mut response = [0; REPORT_LEN_WITH_ID];
         let read = self
