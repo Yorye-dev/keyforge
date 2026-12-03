@@ -49,6 +49,8 @@ pub struct DiscoveredDevice {
     pub manufacturer: Option<String>,
     pub product: Option<String>,
     pub serial: Option<String>,
+    /// OS-provided physical identity used only to join interfaces from one device.
+    pub physical_id: Option<String>,
     pub interfaces: Vec<HidInterface>,
     pub bootloader_mode: Option<String>,
     pub simulated: bool,

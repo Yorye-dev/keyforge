@@ -1,6 +1,7 @@
 pub mod capabilities;
 pub mod discovery;
 pub mod identification;
+mod physical_id;
 pub mod session;
 
 use crate::domain::devices::KeyboardModel;

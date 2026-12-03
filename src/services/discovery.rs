@@ -1,3 +1,4 @@
+use super::physical_id;
 use crate::domain::devices::*;
 use hidapi::{DeviceInfo, HidApi};
 use std::collections::HashMap;
@@ -52,6 +53,7 @@ impl DeviceDiscoveryService for SimulatedDiscovery {
             manufacturer: Some("foostan".into()),
             product: Some("Corne".into()),
             serial: Some("SIMULATED-001".into()),
+            physical_id: None,
             interfaces: vec![HidInterface {
                 number: 0,
                 usage_page: 1,
@@ -107,6 +109,9 @@ fn is_keyboard_collection(usage_page: u16, usage_id: u16) -> bool {
 }
 
 fn hid_keyboard_record(index: usize, info: &DeviceInfo) -> Option<DiscoveredDevice> {
+    if !is_keyboard_collection(info.usage_page(), info.usage()) {
+        return None;
+    }
     discovered_keyboard(HidDeviceRecord {
         index,
         vendor_id: info.vendor_id(),
@@ -114,6 +119,7 @@ fn hid_keyboard_record(index: usize, info: &DeviceInfo) -> Option<DiscoveredDevi
         manufacturer: info.manufacturer_string().map(str::to_owned),
         product: info.product_string().map(str::to_owned),
         serial: info.serial_number().map(str::to_owned),
+        physical_id: physical_id::for_hid_path(info.path(), info.vendor_id(), info.product_id()),
         interface_number: info.interface_number(),
         usage_page: info.usage_page(),
         usage_id: info.usage(),
@@ -127,6 +133,7 @@ struct HidDeviceRecord {
     manufacturer: Option<String>,
     product: Option<String>,
     serial: Option<String>,
+    physical_id: Option<String>,
     interface_number: i32,
     usage_page: u16,
     usage_id: u16,
@@ -146,6 +153,7 @@ fn discovered_keyboard(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
         manufacturer: record.manufacturer,
         product: record.product,
         serial: record.serial,
+        physical_id: record.physical_id,
         interfaces: vec![HidInterface {
             number: record.interface_number,
             usage_page: record.usage_page,
@@ -158,23 +166,44 @@ fn discovered_keyboard(record: HidDeviceRecord) -> Option<DiscoveredDevice> {
 }
 
 fn group_hid_devices(devices: Vec<DiscoveredDevice>) -> Vec<DiscoveredDevice> {
-    let mut grouped = Vec::new();
-    let mut serial_groups = HashMap::new();
+    let mut grouped: Vec<DiscoveredDevice> = Vec::new();
+    let mut serial_groups: HashMap<(u16, u16, String), usize> = HashMap::new();
+    let mut physical_groups: HashMap<(u16, u16, String), usize> = HashMap::new();
     for mut device in devices {
-        let Some(serial) = device
+        let serial = device
             .serial
             .as_deref()
             .map(str::trim)
             .filter(|serial| !serial.is_empty())
-            .map(str::to_owned)
-        else {
+            .map(str::to_owned);
+        let serial_key = serial.map(|serial| (device.vendor_id, device.product_id, serial));
+        let physical_key = device
+            .physical_id
+            .as_ref()
+            .map(|id| (device.vendor_id, device.product_id, id.clone()));
+        let physical_group = physical_key
+            .as_ref()
+            .and_then(|key| physical_groups.get(key))
+            .copied();
+        let serial_group = serial_key
+            .as_ref()
+            .and_then(|key| serial_groups.get(key))
+            .copied()
+            .filter(
+                |&index| match (&grouped[index].physical_id, &device.physical_id) {
+                    (Some(existing), Some(incoming)) => existing == incoming,
+                    _ => true,
+                },
+            );
+        let Some(group_index) = physical_group.or(serial_group) else {
+            let group_index = grouped.len();
             grouped.push(device);
-            continue;
-        };
-        let key = (device.vendor_id, device.product_id, serial);
-        let Some(&group_index) = serial_groups.get(&key) else {
-            serial_groups.insert(key, grouped.len());
-            grouped.push(device);
+            if let Some(key) = serial_key {
+                serial_groups.insert(key, group_index);
+            }
+            if let Some(key) = physical_key {
+                physical_groups.insert(key, group_index);
+            }
             continue;
         };
         let group = &mut grouped[group_index];
@@ -183,6 +212,15 @@ fn group_hid_devices(devices: Vec<DiscoveredDevice>) -> Vec<DiscoveredDevice> {
         }
         if group.product.is_none() {
             group.product = device.product.take();
+        }
+        if group.physical_id.is_none() {
+            group.physical_id = device.physical_id.clone();
+        }
+        if let Some(key) = serial_key {
+            serial_groups.insert(key, group_index);
+        }
+        if let Some(key) = physical_key {
+            physical_groups.insert(key, group_index);
         }
         for interface in device.interfaces {
             let already_present = group.interfaces.iter().any(|existing| {
@@ -218,6 +256,7 @@ mod hid_tests {
             manufacturer: Some("foostan".into()),
             product: Some("Corne".into()),
             serial: Some("test-serial".into()),
+            physical_id: None,
             interface_number: 1,
             usage_page: 0x01,
             usage_id: 0x06,
@@ -239,6 +278,7 @@ mod hid_tests {
             manufacturer: None,
             product: None,
             serial: None,
+            physical_id: None,
             interface_number: 0,
             usage_page: 0xff31,
             usage_id: 0x0074,
@@ -266,9 +306,57 @@ mod hid_tests {
         assert_eq!(group.len(), 2);
     }
 
+    #[test]
+    fn interfaces_without_serial_but_with_matching_physical_id_are_grouped() {
+        let group = group_hid_devices(vec![
+            keyboard_record_with_physical_id(0, None, Some("usb:port-1"), 0),
+            keyboard_record_with_physical_id(1, None, Some("usb:port-1"), 1),
+        ]);
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].interfaces.len(), 2);
+    }
+
+    #[test]
+    fn serialless_keyboards_at_different_physical_ids_remain_separate() {
+        let group = group_hid_devices(vec![
+            keyboard_record_with_physical_id(0, None, Some("usb:port-1"), 0),
+            keyboard_record_with_physical_id(1, None, Some("usb:port-2"), 1),
+        ]);
+        assert_eq!(group.len(), 2);
+    }
+
+    #[test]
+    fn matching_physical_id_does_not_merge_different_usb_products() {
+        let mut second = keyboard_record_with_physical_id(1, None, Some("usb:port-1"), 1);
+        second.product_id = 2;
+        let group = group_hid_devices(vec![
+            keyboard_record_with_physical_id(0, None, Some("usb:port-1"), 0),
+            second,
+        ]);
+        assert_eq!(group.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_serials_do_not_merge_when_physical_ids_conflict() {
+        let group = group_hid_devices(vec![
+            keyboard_record_with_physical_id(0, Some("duplicate"), Some("usb:port-1"), 0),
+            keyboard_record_with_physical_id(1, Some("duplicate"), Some("usb:port-2"), 1),
+        ]);
+        assert_eq!(group.len(), 2);
+    }
+
     fn keyboard_record(
         index: usize,
         serial: Option<&str>,
+        interface_number: i32,
+    ) -> DiscoveredDevice {
+        keyboard_record_with_physical_id(index, serial, None, interface_number)
+    }
+
+    fn keyboard_record_with_physical_id(
+        index: usize,
+        serial: Option<&str>,
+        physical_id: Option<&str>,
         interface_number: i32,
     ) -> DiscoveredDevice {
         discovered_keyboard(HidDeviceRecord {
@@ -278,6 +366,7 @@ mod hid_tests {
             manufacturer: Some("foostan".into()),
             product: Some("Corne".into()),
             serial: serial.map(str::to_owned),
+            physical_id: physical_id.map(str::to_owned),
             interface_number,
             usage_page: 0x01,
             usage_id: 0x06,
