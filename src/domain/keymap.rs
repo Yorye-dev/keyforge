@@ -4,6 +4,108 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_LAYERS: usize = 32;
 
+/// Input layout selected in the user's operating system. This affects the
+/// character preview only; it does not change the keyboard geometry or the
+/// keycodes stored in a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemKeyboardLayout {
+    #[default]
+    Us,
+    UsInternational,
+    Uk,
+    SpanishSpain,
+    SpanishLatinAmerica,
+    German,
+    French,
+}
+
+impl SystemKeyboardLayout {
+    pub const ALL: [Self; 7] = [
+        Self::Us,
+        Self::UsInternational,
+        Self::Uk,
+        Self::SpanishSpain,
+        Self::SpanishLatinAmerica,
+        Self::German,
+        Self::French,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Us => "Inglés (EE. UU.)",
+            Self::UsInternational => "Inglés (EE. UU. internacional)",
+            Self::Uk => "Inglés (Reino Unido)",
+            Self::SpanishSpain => "Español (España)",
+            Self::SpanishLatinAmerica => "Español (Latinoamérica)",
+            Self::German => "Alemán (QWERTZ)",
+            Self::French => "Francés (AZERTY)",
+        }
+    }
+
+    /// Shows the character the OS is expected to produce for common letter
+    /// and number keycodes. Punctuation and dead keys remain keycode-labelled
+    /// because their output can vary across OS versions and input methods.
+    pub fn output_for(self, key: KeyCode, shifted: bool) -> Option<String> {
+        match key {
+            KeyCode::Letter('M') if self == Self::French => {
+                Some(if shifted { "?" } else { "," }.into())
+            }
+            KeyCode::Letter(letter) => {
+                let mut output = match (self, letter) {
+                    (Self::German, 'Y') => 'z',
+                    (Self::German, 'Z') => 'y',
+                    (Self::French, 'Q') => 'a',
+                    (Self::French, 'W') => 'z',
+                    (Self::French, 'A') => 'q',
+                    (Self::French, 'Z') => 'w',
+                    (_, value) => value.to_ascii_lowercase(),
+                };
+                if shifted {
+                    output = output.to_ascii_uppercase();
+                }
+                Some(output.to_string())
+            }
+            KeyCode::Digit(digit) => {
+                let position = if digit == 0 {
+                    9
+                } else {
+                    usize::from(digit - 1)
+                };
+                let output = match (self, shifted) {
+                    (Self::French, false) => "&é\"'(-è_çà".chars().nth(position),
+                    (Self::French, true) => "1234567890".chars().nth(position),
+                    (Self::SpanishSpain, true) => "!\"·$%&/()=".chars().nth(position),
+                    (Self::SpanishLatinAmerica, true) => "!\"#$%&/()=".chars().nth(position),
+                    (Self::German, true) => "!\"§$%&/()=".chars().nth(position),
+                    (Self::Uk, true) => "!\"£$%^&*()".chars().nth(position),
+                    (Self::Us | Self::UsInternational, true) => "!@#$%^&*()".chars().nth(position),
+                    (_, false) => char::from_digit(u32::from(digit), 10),
+                }?;
+                Some(output.to_string())
+            }
+            KeyCode::Function(_) | KeyCode::Named(_) => None,
+        }
+    }
+
+    pub fn output_hint(self, behavior: &Behavior) -> Option<String> {
+        let output = |key, shifted| self.output_for(key, shifted);
+        match behavior {
+            Behavior::Key { key } => output(*key, false).map(|value| format!("Escribe: {value}")),
+            Behavior::Modified { key, modifiers } => output(
+                *key,
+                modifiers.contains(&Modifier::LeftShift)
+                    || modifiers.contains(&Modifier::RightShift),
+            )
+            .map(|value| format!("Con modificadores: {value}")),
+            Behavior::ModTap { key, .. } | Behavior::LayerTap { key, .. } => {
+                output(*key, false).map(|value| format!("Al tocar: {value}"))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NamedKey {
     Enter,
@@ -304,6 +406,8 @@ pub struct Profile {
     pub schema_version: u32,
     pub name: String,
     pub layout: Layout,
+    #[serde(default)]
+    pub system_keyboard_layout: SystemKeyboardLayout,
     pub layers: Vec<Layer>,
 }
 
@@ -326,6 +430,7 @@ impl Profile {
             schema_version: 1,
             name: format!("Mi {}", layout.name).chars().take(48).collect(),
             layout,
+            system_keyboard_layout: SystemKeyboardLayout::default(),
             layers: vec![Layer {
                 id: 0,
                 name: "Base".into(),

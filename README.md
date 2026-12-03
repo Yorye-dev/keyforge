@@ -30,7 +30,7 @@ Arch Linux: `sudo pacman -S --needed base-devel rustup libxkbcommon libx11 libxc
 
 Los perfiles nuevos empiezan sin asignaciones: no se ha leído el mapa del teclado físico. Los borradores del panel solo se incorporan al perfil al pulsar **Asignar**. `TRNS` significa transparente y `—` significa sin acción. Un borde ámbar indica cambios respecto al último guardado. El número máximo es de 32 capas **locales**; no implica que el firmware admita ese número.
 
-Comportamientos: letras A–Z, números, F1–F24, teclas habituales, modificadores izquierdo/derecho, combinaciones con modificadores, multimedia, capas momentáneas/alternables, mod-tap y layer-tap. GUI equivale a Windows/Super. Los símbolos dependen del idioma configurado en el sistema operativo. Las funciones duales se representan localmente; sus tiempos y compatibilidad real dependen de un futuro adaptador de firmware.
+Comportamientos: letras A–Z, números, F1–F24, teclas habituales, modificadores izquierdo/derecho, combinaciones con modificadores, multimedia, capas momentáneas/alternables, mod-tap y layer-tap. GUI equivale a Windows/Super. En el panel derecho selecciona la distribución de entrada activa en el sistema operativo: inglés (EE. UU. o Reino Unido), español (España o Latinoamérica), alemán QWERTZ o francés AZERTY. La vista previa muestra el resultado esperado para letras, números y modificadores comunes; no cambia el ajuste de Windows/Linux ni el keycode guardado. La puntuación y las teclas muertas dependen del sistema y del método de entrada, por lo que conservan la etiqueta del keycode. Las funciones duales se representan localmente; sus tiempos y compatibilidad real dependen de un futuro adaptador de firmware.
 
 No se puede eliminar la última capa ni una capa referenciada desde otra. Cambiar una asignación después de deshacer abre una nueva rama del historial y descarta rehacer. El historial conserva hasta 100 operaciones durante la sesión.
 
@@ -38,7 +38,7 @@ Atajos sin un campo de texto activo: **Ctrl+Z**, **Ctrl+Y / Ctrl+Shift+Z**, **Ct
 
 ## Guardar y abrir
 
-**Guardar perfil…** permite elegir un archivo JSON; **Abrir perfil** lo valida antes de reemplazar el trabajo actual. Cada archivo incluye nombre, layout completo, capas y comportamientos. Puedes conservar varios perfiles como archivos distintos y compartirlos sin depender del catálogo instalado.
+**Biblioteca local** permite guardar, abrir, duplicar y renombrar perfiles, y archivarlos para restaurarlos después. La biblioteca está en `%APPDATA%\Keyforge` en Windows y en `$XDG_DATA_HOME/keyforge` o `~/.local/share/keyforge` en Linux. Si otra ventana modificó un perfil desde que lo abriste, Keyforge detecta el conflicto y evita sobrescribirlo. **Exportar JSON…** crea un archivo portable; **Abrir perfil** lo valida antes de reemplazar el trabajo actual. Cada perfil incluye nombre, layout completo, capas, comportamientos y la distribución de entrada elegida para las vistas previas.
 
 Los cambios sin guardar provocan un aviso al cerrar, abrir otro perfil o cambiar de layout. Puedes guardar, descartar o cancelar. Si cancelas el diálogo o falla la operación, el trabajo sigue en memoria. No hay autoguardado ni recuperación después de un cierre forzado. Guardar un perfil no lo aplica al teclado.
 
@@ -63,6 +63,7 @@ src/services/editor.rs         operaciones transaccionales, historial y portapap
 src/services/file_jobs.rs      diálogos y acceso a archivos en worker
 src/services/                  identificación, descubrimiento simulado y capacidades
 src/infrastructure/profiles.rs importación validada y escritura atómica
+src/infrastructure/profile_library.rs biblioteca local, archivo y control de revisiones
 src/infrastructure/layouts.rs  carga JSON con límite de tamaño
 src/infrastructure/catalog.rs  catálogo QMK offline
 src/ui/editor.rs               formulario de comportamientos y capas
@@ -76,7 +77,7 @@ El dominio no depende de egui ni USB. El renderizador recibe etiquetas y cambios
 
 Layout v1: `matrix` es [filas, columnas] con índices desde cero. `geometry` usa unidades de tecla, x/y de esquina superior izquierda y rotación horaria sobre el centro. Cada variante física es un layout independiente. Máximo 1024 teclas, 16 pantallas y 2 MiB por archivo de layout.
 
-Perfil v1: `schema_version`, `name`, `layout` y `layers`. Cada capa tiene un ID estable, nombre y un mapa de asignaciones indexado por IDs lógicos de tecla. Debe incluir exactamente las teclas del layout y todos los destinos de capa deben existir. Máximo 8 MiB, 32 capas y 48 caracteres en nombres. Se rechazan versiones desconocidas, campos desconocidos y datos semánticamente inválidos. El historial, selección activa y portapapeles no se serializan.
+Perfil v1: `schema_version`, `name`, `layout`, `system_keyboard_layout` y `layers`. La distribución de entrada del sistema es opcional al leer perfiles v1 antiguos y, si falta, se toma inglés (EE. UU.). Cada capa tiene un ID estable, nombre y un mapa de asignaciones indexado por IDs lógicos de tecla. Debe incluir exactamente las teclas del layout y todos los destinos de capa deben existir. Máximo 8 MiB, 32 capas y 48 caracteres en nombres. Se rechazan versiones desconocidas, campos desconocidos y datos semánticamente inválidos. El historial, selección activa y portapapeles no se serializan.
 
 ## Verificación
 
@@ -87,8 +88,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-24 tests: geometría, layouts, catálogo, identificación y desconexión, referencias de capas, rollback, historial, portapapeles, límites, serialización y conservación del archivo anterior ante errores. Revisión manual de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows. La base anterior pasó CI Windows/Linux; esta rama debe pasar el mismo workflow al publicarse.
+Las pruebas cubren geometría, layouts, catálogo, identificación y desconexión, referencias de capas, rollback, historial, portapapeles, perfiles guardados, vista previa por distribución del sistema, biblioteca, archivado reversible y conflictos entre revisiones. Revisión manual anterior de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows.
 
 ## Siguientes fases
 
-Biblioteca de perfiles y preferencias, ampliación de comportamientos y exportación a formatos de firmware, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, asistente QMK para compilación/flasheo y composición/exportación IPS. No hay escritura USB, flasheo ni transmisión de imágenes en esta entrega.
+Ampliación de comportamientos y exportación a formatos de firmware, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, asistente QMK para compilación/flasheo y composición/exportación IPS. No hay escritura USB, flasheo ni transmisión de imágenes en esta entrega.

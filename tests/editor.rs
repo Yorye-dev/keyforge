@@ -25,6 +25,46 @@ fn blank_profile_is_complete_and_does_not_claim_device_mapping() {
     assert!(e.layer().bindings.values().all(|b| *b == Behavior::None));
     assert!(!e.dirty());
 }
+
+#[test]
+fn system_keyboard_layout_is_persisted_and_can_be_undone() {
+    let mut e = editor();
+    assert_eq!(e.profile().system_keyboard_layout, SystemKeyboardLayout::Us);
+    e.set_system_keyboard_layout(SystemKeyboardLayout::SpanishSpain)
+        .unwrap();
+    assert!(e.dirty());
+    assert_eq!(
+        SystemKeyboardLayout::SpanishSpain.output_for(KeyCode::Digit(2), true),
+        Some("\"".into())
+    );
+    e.undo();
+    assert_eq!(e.profile().system_keyboard_layout, SystemKeyboardLayout::Us);
+    assert!(!e.dirty());
+
+    let mut legacy = serde_json::to_value(e.profile()).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("system_keyboard_layout");
+    let loaded = profiles::parse(&serde_json::to_string(&legacy).unwrap()).unwrap();
+    assert_eq!(loaded.system_keyboard_layout, SystemKeyboardLayout::Us);
+}
+
+#[test]
+fn system_keyboard_layout_preview_covers_qwertz_and_azerty_letters() {
+    assert_eq!(
+        SystemKeyboardLayout::German.output_for(KeyCode::Letter('Y'), false),
+        Some("z".into())
+    );
+    assert_eq!(
+        SystemKeyboardLayout::French.output_for(KeyCode::Letter('Q'), false),
+        Some("a".into())
+    );
+    assert_eq!(
+        SystemKeyboardLayout::Us.output_for(KeyCode::Letter('Q'), true),
+        Some("Q".into())
+    );
+}
 #[test]
 fn assignment_undo_redo_and_saved_baseline() {
     let mut e = editor();

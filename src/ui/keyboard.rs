@@ -1,5 +1,13 @@
 use crate::domain::layout::Layout;
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone)]
+pub struct KeyDisplay {
+    pub label: String,
+    pub output_hint: Option<String>,
+    pub changed: bool,
+}
 
 pub fn thumbnail(ui: &mut egui::Ui, layout: &Layout) {
     let (response, painter) = ui.allocate_painter(Vec2::new(200.0, 76.0), egui::Sense::hover());
@@ -25,8 +33,7 @@ pub fn draw(
     zoom: f32,
     pan: &mut Vec2,
     selected: &mut Option<String>,
-    labels: &std::collections::BTreeMap<String, String>,
-    changed: &std::collections::BTreeSet<String>,
+    keys: &BTreeMap<String, KeyDisplay>,
 ) {
     let (response, painter) =
         ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
@@ -68,7 +75,7 @@ pub fn draw(
             fill,
             Stroke::new(
                 if active { 2.0 } else { 1.0 },
-                if changed.contains(&key.id) {
+                if keys.get(&key.id).is_some_and(|display| display.changed) {
                     Color32::from_rgb(235, 180, 75)
                 } else {
                     Color32::from_gray(105)
@@ -76,7 +83,8 @@ pub fn draw(
             ),
         ));
         let g = &key.geometry;
-        let label = labels.get(&key.id).unwrap_or(&key.label);
+        let display = keys.get(&key.id);
+        let label = display.map_or(key.label.as_str(), |display| display.label.as_str());
         let center = transform([g.x + g.width / 2.0, g.y + g.height / 2.0]);
         let text_rect =
             egui::Rect::from_center_size(center, Vec2::new(g.width, g.height) * scale * 0.9);
@@ -99,9 +107,15 @@ pub fn draw(
                 Color32::WHITE,
             );
         if hovered {
-            response
-                .clone()
-                .on_hover_text(format!("{}: {}", key.id, label.replace('\n', " ")));
+            let hint = display
+                .and_then(|display| display.output_hint.as_deref())
+                .map_or_else(String::new, |hint| format!("\n{hint}"));
+            response.clone().on_hover_text(format!(
+                "{}: {}{}",
+                key.id,
+                label.replace('\n', " "),
+                hint
+            ));
         }
     }
     for display in &layout.displays {

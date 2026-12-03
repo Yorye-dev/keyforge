@@ -1,6 +1,10 @@
 use crate::{
     domain::{keymap::Profile, layout::Layout},
-    infrastructure::{layouts, profiles},
+    infrastructure::{
+        layouts,
+        profile_library::{LibraryItem, ProfileLibrary},
+        profiles,
+    },
 };
 use std::{path::PathBuf, sync::mpsc, thread};
 
@@ -8,12 +12,40 @@ pub enum FileRequest {
     OpenProfile,
     SaveProfile(Box<Profile>),
     OpenLayout,
+    ListLibrary {
+        archived: bool,
+    },
+    CreateLibraryProfile(Box<Profile>),
+    UpdateLibraryProfile {
+        id: String,
+        revision: String,
+        profile: Box<Profile>,
+    },
+    OpenLibraryProfile(String),
+    DuplicateLibraryProfile(String),
+    RenameLibraryProfile {
+        id: String,
+        revision: String,
+        name: String,
+    },
+    ArchiveLibraryProfile {
+        id: String,
+        revision: String,
+    },
+    RestoreLibraryProfile(String),
 }
 pub enum FileOutcome {
     Profile(Box<Profile>, PathBuf),
     Layout(Layout),
     Saved(PathBuf),
     Cancelled,
+    LibraryItems(Vec<LibraryItem>),
+    LibrarySaved(LibraryItem),
+    LibraryOpened(Box<Profile>, LibraryItem),
+    LibraryDuplicated(LibraryItem),
+    LibraryRenamed(LibraryItem),
+    LibraryArchived(LibraryItem),
+    LibraryRestored(LibraryItem),
 }
 pub struct FileJob {
     receiver: mpsc::Receiver<Result<FileOutcome, String>>,
@@ -71,5 +103,65 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
             }
             None => Ok(FileOutcome::Cancelled),
         },
+        FileRequest::ListLibrary { archived } => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .list(archived)
+                .map(FileOutcome::LibraryItems)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::CreateLibraryProfile(profile) => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .create(&profile)
+                .map(FileOutcome::LibrarySaved)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::UpdateLibraryProfile {
+            id,
+            revision,
+            profile,
+        } => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .update(&id, &revision, &profile)
+                .map(FileOutcome::LibrarySaved)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::OpenLibraryProfile(id) => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .load(&id)
+                .map(|(profile, item)| FileOutcome::LibraryOpened(Box::new(profile), item))
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::DuplicateLibraryProfile(id) => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .duplicate(&id)
+                .map(FileOutcome::LibraryDuplicated)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::RenameLibraryProfile { id, revision, name } => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .rename(&id, &revision, &name)
+                .map(FileOutcome::LibraryRenamed)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::ArchiveLibraryProfile { id, revision } => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .archive(&id, &revision)
+                .map(FileOutcome::LibraryArchived)
+                .map_err(|e| e.to_string())
+        }
+        FileRequest::RestoreLibraryProfile(id) => {
+            let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
+            library
+                .restore(&id)
+                .map(FileOutcome::LibraryRestored)
+                .map_err(|e| e.to_string())
+        }
     }
 }

@@ -17,6 +17,7 @@ use std::path::PathBuf;
 enum Transition {
     Layout(Box<Layout>, Option<String>),
     OpenProfile,
+    OpenLibraryProfile(String),
     OpenLayout,
     Exit,
 }
@@ -36,6 +37,12 @@ pub struct KeyboardApp {
     error: Option<String>,
     file_path: Option<PathBuf>,
     status: String,
+    library_ref: Option<(String, String)>,
+    show_library: bool,
+    library_archived: bool,
+    library_items: Vec<crate::infrastructure::profile_library::LibraryItem>,
+    library_selection: Option<String>,
+    library_name: String,
 }
 
 impl Default for KeyboardApp {
@@ -73,6 +80,12 @@ impl KeyboardApp {
             error,
             file_path: None,
             status: "Perfil nuevo: todas las teclas empiezan sin asignación.".into(),
+            library_ref: None,
+            show_library: false,
+            library_archived: false,
+            library_items: Vec::new(),
+            library_selection: None,
+            library_name: String::new(),
         }
     }
     fn dirty(&self) -> bool {
@@ -95,8 +108,53 @@ impl KeyboardApp {
     }
     fn save(&mut self) {
         if let Some(editor) = &self.editor {
+            if let Some((id, revision)) = &self.library_ref {
+                self.start(FileRequest::UpdateLibraryProfile {
+                    id: id.clone(),
+                    revision: revision.clone(),
+                    profile: Box::new(editor.profile().clone()),
+                });
+            } else {
+                self.start(FileRequest::SaveProfile(Box::new(editor.profile().clone())));
+            }
+        }
+    }
+    fn export_profile(&mut self) {
+        if let Some(editor) = &self.editor {
             self.start(FileRequest::SaveProfile(Box::new(editor.profile().clone())));
         }
+    }
+    fn save_to_library(&mut self, as_copy: bool) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let profile = Box::new(editor.profile().clone());
+        if !as_copy && let Some((id, revision)) = &self.library_ref {
+            self.start(FileRequest::UpdateLibraryProfile {
+                id: id.clone(),
+                revision: revision.clone(),
+                profile,
+            });
+        } else {
+            self.start(FileRequest::CreateLibraryProfile(profile));
+        }
+    }
+    fn refresh_library(&mut self) {
+        if self.job.is_none() {
+            self.start(FileRequest::ListLibrary {
+                archived: self.library_archived,
+            });
+        }
+    }
+    fn open_library(&mut self) {
+        self.show_library = true;
+        self.library_archived = false;
+        self.library_selection = None;
+        self.library_name.clear();
+        self.refresh_library();
     }
     fn request(&mut self, action: Transition, ctx: &egui::Context) {
         if self.dirty() {
@@ -113,6 +171,7 @@ impl KeyboardApp {
                         self.editor = Some(editor);
                         self.selected_model = model;
                         self.file_path = None;
+                        self.library_ref = None;
                         self.error = None;
                         self.reset_view();
                         self.status = "Perfil nuevo: asigna las teclas antes de guardarlo.".into();
@@ -121,6 +180,7 @@ impl KeyboardApp {
                 }
             }
             Transition::OpenProfile => self.start(FileRequest::OpenProfile),
+            Transition::OpenLibraryProfile(id) => self.start(FileRequest::OpenLibraryProfile(id)),
             Transition::OpenLayout => self.start(FileRequest::OpenLayout),
             Transition::Exit => {
                 self.closing = true;
@@ -154,6 +214,7 @@ impl KeyboardApp {
                     self.editor = Some(editor);
                     self.selected_model = None;
                     self.file_path = Some(path);
+                    self.library_ref = None;
                     self.reset_view();
                     self.error = None;
                     self.status = "Perfil local abierto y validado.".into();
@@ -165,6 +226,99 @@ impl KeyboardApp {
             }
             Ok(FileOutcome::Cancelled) => {
                 self.status = "Operación cancelada; tu trabajo sigue disponible.".into();
+            }
+            Ok(FileOutcome::LibraryItems(items)) => {
+                self.library_items = items;
+                if self
+                    .library_selection
+                    .as_ref()
+                    .is_some_and(|id| !self.library_items.iter().any(|item| &item.id == id))
+                {
+                    self.library_selection = None;
+                }
+                if let Some(item) = self
+                    .library_items
+                    .iter()
+                    .find(|item| self.library_selection.as_ref() == Some(&item.id))
+                {
+                    self.library_name = item.name.clone();
+                }
+                self.error = None;
+            }
+            Ok(FileOutcome::LibrarySaved(item)) => {
+                self.library_ref = Some((item.id.clone(), item.revision.clone()));
+                self.file_path = None;
+                if let Some(editor) = &mut self.editor {
+                    editor.mark_saved();
+                }
+                self.status = format!("Perfil «{}» guardado en la biblioteca local.", item.name);
+                self.library_selection = Some(item.id.clone());
+                if let Some(action) = self.pending.take() {
+                    self.execute(action, ctx);
+                } else if self.show_library {
+                    self.refresh_library();
+                }
+            }
+            Ok(FileOutcome::LibraryOpened(profile, item)) => match KeymapEditor::new(*profile) {
+                Ok(editor) => {
+                    self.editor = Some(editor);
+                    self.library_ref = Some((item.id, item.revision));
+                    self.selected_model = None;
+                    self.file_path = None;
+                    self.reset_view();
+                    self.error = None;
+                    self.status = "Perfil abierto desde la biblioteca local.".into();
+                    self.show_library = false;
+                }
+                Err(error) => self.error = Some(error.to_string()),
+            },
+            Ok(FileOutcome::LibraryDuplicated(item)) => {
+                self.status = format!("Se creó la copia «{}».", item.name);
+                self.library_selection = Some(item.id);
+                if self.show_library {
+                    self.refresh_library();
+                }
+            }
+            Ok(FileOutcome::LibraryRenamed(item)) => {
+                if self
+                    .library_ref
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &item.id)
+                {
+                    if let Some(editor) = &mut self.editor
+                        && !editor.dirty()
+                    {
+                        let _ = editor.rename_profile(item.name.clone());
+                        editor.mark_saved();
+                    }
+                    self.library_ref = Some((item.id.clone(), item.revision.clone()));
+                }
+                self.status = format!("Perfil renombrado a «{}».", item.name);
+                self.library_name = item.name;
+                if self.show_library {
+                    self.refresh_library();
+                }
+            }
+            Ok(FileOutcome::LibraryArchived(item)) => {
+                if self
+                    .library_ref
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &item.id)
+                {
+                    self.library_ref = None;
+                }
+                self.library_selection = None;
+                self.status = format!("Perfil «{}» archivado. Puedes restaurarlo.", item.name);
+                if self.show_library {
+                    self.refresh_library();
+                }
+            }
+            Ok(FileOutcome::LibraryRestored(item)) => {
+                self.library_selection = Some(item.id);
+                self.status = format!("Perfil «{}» restaurado.", item.name);
+                if self.show_library {
+                    self.refresh_library();
+                }
             }
             Err(error) => {
                 self.error = Some(format!(
@@ -201,11 +355,27 @@ impl KeyboardApp {
             if ui.button("Abrir perfil").clicked() {
                 self.request(Transition::OpenProfile, ui.ctx());
             }
+            if ui.button("Biblioteca local").clicked() {
+                self.open_library();
+            }
             if ui
-                .add_enabled(self.editor.is_some(), egui::Button::new("Guardar perfil…"))
+                .add_enabled(
+                    self.editor.is_some(),
+                    egui::Button::new(if self.library_ref.is_some() {
+                        "Guardar cambios"
+                    } else {
+                        "Guardar perfil…"
+                    }),
+                )
                 .clicked()
             {
                 self.save();
+            }
+            if ui
+                .add_enabled(self.editor.is_some(), egui::Button::new("Exportar JSON…"))
+                .clicked()
+            {
+                self.export_profile();
             }
             if ui.button("Cambiar teclado").clicked() {
                 self.show_models = true;
@@ -374,6 +544,152 @@ impl KeyboardApp {
             self.request(Transition::Layout(Box::new(layout), Some(id)), ctx);
         }
     }
+    fn profile_library(&mut self, ctx: &egui::Context) {
+        if !self.show_library {
+            return;
+        }
+        let mut open = true;
+        let items = self.library_items.clone();
+        let selected = self
+            .library_selection
+            .as_ref()
+            .and_then(|id| items.iter().find(|item| &item.id == id))
+            .cloned();
+        let busy = self.job.is_some();
+        egui::Window::new("Biblioteca local de perfiles")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                ui.label("Tus perfiles se guardan en la carpeta local de datos de Keyforge.");
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !busy && self.editor.is_some(),
+                            egui::Button::new("Guardar perfil actual"),
+                        )
+                        .clicked()
+                    {
+                        self.save_to_library(false);
+                    }
+                    if ui
+                        .add_enabled(
+                            !busy && self.editor.is_some(),
+                            egui::Button::new("Guardar copia nueva"),
+                        )
+                        .clicked()
+                    {
+                        self.save_to_library(true);
+                    }
+                });
+                ui.small("Abrir y guardar aquí no aplica cambios al teclado conectado.");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(!self.library_archived, "Perfiles")
+                        .clicked()
+                        && self.library_archived
+                    {
+                        self.library_archived = false;
+                        self.library_selection = None;
+                        self.refresh_library();
+                    }
+                    if ui
+                        .selectable_label(self.library_archived, "Archivados")
+                        .clicked()
+                        && !self.library_archived
+                    {
+                        self.library_archived = true;
+                        self.library_selection = None;
+                        self.refresh_library();
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Actualizar lista"))
+                        .clicked()
+                    {
+                        self.refresh_library();
+                    }
+                });
+                if items.is_empty() {
+                    ui.label(if self.library_archived {
+                        "No hay perfiles archivados."
+                    } else {
+                        "La biblioteca está vacía. Guarda aquí tu perfil actual para empezar."
+                    });
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(240.0)
+                        .show(ui, |ui| {
+                            for item in &items {
+                                let title = format!("{}  ·  {}", item.name, item.layout_name);
+                                if ui
+                                    .selectable_label(
+                                        self.library_selection.as_ref() == Some(&item.id),
+                                        title,
+                                    )
+                                    .clicked()
+                                {
+                                    self.library_selection = Some(item.id.clone());
+                                    self.library_name = item.name.clone();
+                                }
+                            }
+                        });
+                }
+                if let Some(item) = selected {
+                    ui.separator();
+                    ui.label(format!("Teclado: {}", item.layout_name));
+                    if !self.library_archived {
+                        ui.horizontal(|ui| {
+                            ui.label("Nombre");
+                            ui.text_edit_singleline(&mut self.library_name);
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Renombrar"))
+                                .clicked()
+                            {
+                                self.start(FileRequest::RenameLibraryProfile {
+                                    id: item.id.clone(),
+                                    revision: item.revision.clone(),
+                                    name: self.library_name.clone(),
+                                });
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        if !self.library_archived
+                            && ui
+                                .add_enabled(!busy, egui::Button::new("Abrir perfil"))
+                                .clicked()
+                        {
+                            self.request(Transition::OpenLibraryProfile(item.id.clone()), ctx);
+                        }
+                        if !self.library_archived
+                            && ui
+                                .add_enabled(!busy, egui::Button::new("Duplicar"))
+                                .clicked()
+                        {
+                            self.start(FileRequest::DuplicateLibraryProfile(item.id.clone()));
+                        }
+                        if self.library_archived {
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Restaurar"))
+                                .clicked()
+                            {
+                                self.start(FileRequest::RestoreLibraryProfile(item.id.clone()));
+                            }
+                        } else if ui
+                            .add_enabled(!busy, egui::Button::new("Archivar"))
+                            .clicked()
+                        {
+                            self.start(FileRequest::ArchiveLibraryProfile {
+                                id: item.id.clone(),
+                                revision: item.revision.clone(),
+                            });
+                        }
+                    });
+                }
+            });
+        self.show_library = open;
+    }
     fn confirm_pending(&mut self, ctx: &egui::Context) {
         if self.pending.is_none() || self.job.is_some() {
             return;
@@ -472,6 +788,11 @@ impl eframe::App for KeyboardApp {
                 ui.horizontal_wrapped(|ui| {
                     if let Some(editor) = &self.editor {
                         ui.heading(&editor.layer().name);
+                        ui.separator();
+                        ui.small(format!(
+                            "Entrada del SO: {}",
+                            editor.profile().system_keyboard_layout.label()
+                        ));
                     }
                     ui.add(egui::Slider::new(&mut self.zoom, 0.5..=3.0).text("Zoom"));
                     if ui.button("Centrar").clicked() {
@@ -482,11 +803,24 @@ impl eframe::App for KeyboardApp {
                 ui.label("Pulsa una tecla para asignarla · arrastra para desplazar");
                 ui.small("TRNS: transparente · — Sin acción · borde ámbar: cambio sin guardar");
                 if let Some(editor) = &self.editor {
-                    let labels = editor
+                    let changed = editor.changed_keys();
+                    let keys = editor
                         .layer()
                         .bindings
                         .iter()
-                        .map(|(id, b)| (id.clone(), b.label(&editor.profile().layers)))
+                        .map(|(id, behavior)| {
+                            (
+                                id.clone(),
+                                keyboard::KeyDisplay {
+                                    label: behavior.label(&editor.profile().layers),
+                                    output_hint: editor
+                                        .profile()
+                                        .system_keyboard_layout
+                                        .output_hint(behavior),
+                                    changed: changed.contains(id),
+                                },
+                            )
+                        })
                         .collect();
                     keyboard::draw(
                         ui,
@@ -494,14 +828,14 @@ impl eframe::App for KeyboardApp {
                         self.zoom,
                         &mut self.pan,
                         &mut self.selected,
-                        &labels,
-                        &editor.changed_keys(),
+                        &keys,
                     );
                 }
             });
         });
         if enabled {
             self.gallery(&ctx);
+            self.profile_library(&ctx);
         }
         self.confirm_pending(&ctx);
     }

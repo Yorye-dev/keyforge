@@ -8,6 +8,7 @@ struct Snapshot {
     layers: Vec<Layer>,
     active: u32,
     name: String,
+    system_keyboard_layout: SystemKeyboardLayout,
 }
 
 pub struct KeymapEditor {
@@ -17,6 +18,7 @@ pub struct KeymapEditor {
     redo: Vec<Snapshot>,
     saved_layers: Vec<Layer>,
     saved_name: String,
+    saved_system_keyboard_layout: SystemKeyboardLayout,
     clipboard: Option<Behavior>,
     next_layer_id: Option<u32>,
 }
@@ -33,6 +35,7 @@ impl KeymapEditor {
         Ok(Self {
             saved_layers: profile.layers.clone(),
             saved_name: profile.name.clone(),
+            saved_system_keyboard_layout: profile.system_keyboard_layout,
             profile,
             active,
             undo: vec![],
@@ -62,11 +65,14 @@ impl KeymapEditor {
         Ok(())
     }
     pub fn dirty(&self) -> bool {
-        self.saved_layers != self.profile.layers || self.saved_name != self.profile.name
+        self.saved_layers != self.profile.layers
+            || self.saved_name != self.profile.name
+            || self.saved_system_keyboard_layout != self.profile.system_keyboard_layout
     }
     pub fn mark_saved(&mut self) {
         self.saved_layers = self.profile.layers.clone();
         self.saved_name = self.profile.name.clone();
+        self.saved_system_keyboard_layout = self.profile.system_keyboard_layout;
     }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
@@ -91,12 +97,14 @@ impl KeymapEditor {
             layers: self.profile.layers.clone(),
             active: self.active,
             name: self.profile.name.clone(),
+            system_keyboard_layout: self.profile.system_keyboard_layout,
         }
     }
     fn restore(&mut self, snapshot: Snapshot) {
         self.profile.layers = snapshot.layers;
         self.active = snapshot.active;
         self.profile.name = snapshot.name;
+        self.profile.system_keyboard_layout = snapshot.system_keyboard_layout;
     }
     fn change(
         &mut self,
@@ -109,7 +117,10 @@ impl KeymapEditor {
             self.restore(before);
             return Err(error);
         }
-        if before.layers != self.profile.layers || before.name != self.profile.name {
+        if before.layers != self.profile.layers
+            || before.name != self.profile.name
+            || before.system_keyboard_layout != self.profile.system_keyboard_layout
+        {
             self.undo.push(before);
             if self.undo.len() > HISTORY_LIMIT {
                 self.undo.remove(0);
@@ -133,6 +144,15 @@ impl KeymapEditor {
     pub fn rename_profile(&mut self, name: String) -> Result<(), EditError> {
         self.change(|p, _| {
             p.name = name.trim().into();
+            Ok(())
+        })
+    }
+    pub fn set_system_keyboard_layout(
+        &mut self,
+        layout: SystemKeyboardLayout,
+    ) -> Result<(), EditError> {
+        self.change(|profile, _| {
+            profile.system_keyboard_layout = layout;
             Ok(())
         })
     }

@@ -33,6 +33,27 @@ impl EditorPanel {
             self.profile_name = names_anchor.2.clone();
             self.names_anchor = Some(names_anchor);
         }
+        ui.heading("Distribución del sistema");
+        let current_layout = editor.profile().system_keyboard_layout;
+        let mut selected_layout = current_layout;
+        egui::ComboBox::from_id_salt("system_keyboard_layout")
+            .selected_text(current_layout.label())
+            .show_ui(ui, |ui| {
+                for candidate in SystemKeyboardLayout::ALL {
+                    ui.selectable_value(&mut selected_layout, candidate, candidate.label());
+                }
+            });
+        if selected_layout != current_layout {
+            report(
+                editor.set_system_keyboard_layout(selected_layout),
+                &mut error,
+            );
+        }
+        ui.small("Elige la distribución de entrada activa en Windows o Linux. Se guarda con este perfil.");
+        ui.small(
+            "Solo orienta la vista previa; no cambia Windows/Linux, el layout físico ni los keycodes del teclado.",
+        );
+        ui.separator();
         ui.heading("Capas");
         let mut active = editor.active();
         egui::ComboBox::from_id_salt("active_layer")
@@ -108,7 +129,13 @@ impl EditorPanel {
             }
         });
         if let Some(draft) = &mut self.draft {
-            behavior_form(ui, draft, &editor.profile().layers, &mut self.search);
+            behavior_form(
+                ui,
+                draft,
+                &editor.profile().layers,
+                &mut self.search,
+                editor.profile().system_keyboard_layout,
+            );
             let changed = editor.layer().bindings.get(key) != Some(draft);
             if ui
                 .add_enabled(changed, egui::Button::new("Asignar a esta tecla"))
@@ -128,7 +155,7 @@ impl EditorPanel {
                 self.names_anchor = None;
             }
         });
-        ui.small("Los símbolos dependen de la distribución de idioma del sistema. GUI equivale a Windows / Super.");
+        ui.small("GUI equivale a Windows / Super.");
         ui.small("Las funciones duales y de capa se guardan localmente; requieren un firmware compatible para aplicarlas.");
         error
     }
@@ -157,6 +184,7 @@ fn behavior_form(
     behavior: &mut Behavior,
     layers: &[Layer],
     search: &mut String,
+    system_layout: SystemKeyboardLayout,
 ) {
     const NAMES: [&str; 10] = [
         "Tecla",
@@ -248,6 +276,9 @@ fn behavior_form(
         Behavior::None => {
             ui.label("Esta tecla no realizará ninguna acción.");
         }
+    }
+    if let Some(hint) = system_layout.output_hint(behavior) {
+        ui.small(format!("Vista previa · {}: {hint}", system_layout.label()));
     }
 }
 fn key_picker(ui: &mut egui::Ui, key: &mut KeyCode, search: &mut String) {
