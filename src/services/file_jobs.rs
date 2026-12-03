@@ -1,10 +1,11 @@
 use crate::{
-    domain::{keymap::Profile, layout::Layout},
+    domain::{devices::DiscoveredDevice, keymap::Profile, layout::Layout},
     infrastructure::{
         layouts,
         profile_library::{LibraryItem, ProfileLibrary},
         profiles, qmk,
     },
+    services::discovery::{DeviceDiscoveryService, HidDiscovery},
 };
 use std::{
     fs,
@@ -21,6 +22,7 @@ pub enum FileRequest {
     ExportQmkKeymap(Box<Profile>),
     CompileQmkKeymap(Box<Profile>),
     CheckQmkTools,
+    DiscoverHid,
     OpenLayout,
     ListLibrary {
         archived: bool,
@@ -52,6 +54,7 @@ pub enum FileOutcome {
     QmkSaved(PathBuf),
     QmkCompiled { success: bool, output: String },
     QmkToolsChecked(QmkToolsCheck),
+    HidDevices(Vec<DiscoveredDevice>),
     Cancelled,
     LibraryItems(Vec<LibraryItem>),
     LibrarySaved(LibraryItem),
@@ -155,6 +158,10 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
         },
         FileRequest::CompileQmkKeymap(profile) => compile_qmk_keymap(&profile),
         FileRequest::CheckQmkTools => Ok(FileOutcome::QmkToolsChecked(check_qmk_tools())),
+        FileRequest::DiscoverHid => HidDiscovery
+            .discover()
+            .map(FileOutcome::HidDevices)
+            .map_err(|error| error.to_string()),
         FileRequest::ListLibrary { archived } => {
             let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
             library

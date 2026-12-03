@@ -18,7 +18,7 @@ En este equipo, Rust y MinGW están aislados en `.tools/` (ignorado por Git). De
 
 El script acepta también `check`, `test`, `build`, `clippy` y `fmt`. El ejecutable de desarrollo está en `target/debug/keyforge.exe`.
 
-Arch Linux: `sudo pacman -S --needed base-devel rustup libxkbcommon libx11 libxcursor libxi libxrandr wayland mesa`, después `rustup default stable`. Debian/Ubuntu: `build-essential pkg-config libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev`. Los diálogos usan XDG Desktop Portal (con el backend de tu escritorio y D-Bus); rfd utiliza Zenity como alternativa. La aplicación no instala estos componentes automáticamente. El renderizado utiliza OpenGL/glow.
+Arch Linux: `sudo pacman -S --needed base-devel rustup libxkbcommon libx11 libxcursor libxi libxrandr wayland mesa systemd-libs`, después `rustup default stable`. Debian/Ubuntu: `build-essential pkg-config libudev-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxkbcommon-dev libwayland-dev libegl1-mesa-dev`. Los diálogos usan XDG Desktop Portal (con el backend de tu escritorio y D-Bus); rfd utiliza Zenity como alternativa. La aplicación no instala estos componentes automáticamente. El renderizado utiliza OpenGL/glow.
 
 ## Editar un perfil
 
@@ -54,7 +54,9 @@ La escritura utiliza un archivo temporal en el mismo directorio y reemplazo ató
 
 Catálogo local de Corne rev1 y Planck rev6 normalizado desde una revisión fija oficial de QMK, con fuentes en `catalog/qmk.json`. No es un catálogo completo ni un importador general de QMK.
 
-En **Demostración de detección** se pueden probar coincidencia USB, confirmación simulada, datos incompletos, teclado desconocido y desconexión. No hay HID real. La selección visual de un modelo no confirma el dispositivo ni autoriza una actualización.
+**Teclados conectados** enumera al iniciar las interfaces HID que se anuncian como teclado y permite volver a buscarlas. La detección solo consulta descriptores: no abre dispositivos ni envía informes. Cruza VID/PID y nombres con el catálogo, pero una coincidencia USB no confirma el firmware; las interfaces desconocidas se muestran como tales y la edición local sigue disponible. El filtrado HID de esta fase solo incluye la colección estándar de teclado, no detecta modos bootloader ni dispositivos que expongan únicamente una colección propietaria.
+
+En **Demostración de detección** se pueden probar coincidencia USB, confirmación simulada, datos incompletos, teclado desconocido y desconexión. La selección visual de un modelo no confirma el dispositivo ni autoriza una actualización.
 
 Las capacidades distinguen comprobado, según metadatos, no disponible y desconocido. La edición de teclas/capas y la compilación local asistida por QMK CLI están disponibles; la generación depende de que el usuario haya preparado la instalación local. Flasheo y acceso físico siguen deshabilitados. OLED/iluminación en el catálogo son información de firmware, no detección de hardware. El ejemplo IPS de **Información avanzada** tiene resolución desconocida y pantallas ilustrativas.
 
@@ -67,7 +69,7 @@ src/domain/keymap.rs           comportamientos, capas y perfil versionado
 src/domain/devices.rs          metadatos, evidencias y capacidades
 src/services/editor.rs         operaciones transaccionales, historial y portapapeles
 src/services/file_jobs.rs      diálogos y acceso a archivos en worker
-src/services/                  identificación, descubrimiento simulado y capacidades
+src/services/                  identificación, descubrimiento HID/simulado y capacidades
 src/infrastructure/profiles.rs importación validada y escritura atómica
 src/infrastructure/qmk.rs     intercambio JSON con QMK Configurator
 src/infrastructure/profile_library.rs biblioteca local, archivo y control de revisiones
@@ -95,8 +97,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Las pruebas cubren geometría, layouts, catálogo, identificación y desconexión, referencias de capas, rollback, historial, portapapeles, perfiles guardados, vista previa por distribución del sistema, intercambio QMK y rechazo de expresiones no compatibles, biblioteca, archivado reversible y conflictos entre revisiones. Revisión manual anterior de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows.
+Las pruebas cubren geometría, layouts, catálogo, identificación y desconexión, clasificación y mapeo HID con registros simulados, referencias de capas, rollback, historial, portapapeles, perfiles guardados, vista previa por distribución del sistema, intercambio QMK y rechazo de expresiones no compatibles, biblioteca, archivado reversible y conflictos entre revisiones. Revisión manual anterior de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows.
 
 ## Siguientes fases
 
-Ampliación de keycodes QMK, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, flasheo QMK guiado con selección explícita de dispositivo y mecanismo de recuperación, y composición/exportación IPS. No hay escritura USB, flasheo ni transmisión de imágenes en esta entrega.
+Seguimiento de conexiones y agrupación de interfaces HID por dispositivo físico; negociación de protocolos VIA/Vial/ZMK y lectura/escritura con vista previa, copia de seguridad y verificación. Después, flasheo QMK guiado con selección explícita de dispositivo y mecanismo de recuperación, y composición/exportación IPS. La detección actual es solo lectura: no hay escritura USB, flasheo ni transmisión de imágenes.

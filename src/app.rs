@@ -7,6 +7,7 @@ use crate::{
         discovery::DemoScenario,
         editor::KeymapEditor,
         file_jobs::{FileJob, FileOutcome, FileRequest, QmkToolsCheck},
+        identification::KeyboardIdentificationService,
         session::DiscoverySession,
     },
     ui::{editor::EditorPanel, keyboard},
@@ -52,6 +53,10 @@ pub struct KeyboardApp {
     qmk_tools: Option<QmkToolsCheck>,
     qmk_check_error: Option<String>,
     show_qmk_setup: bool,
+    hid_scan_job: Option<FileJob>,
+    hid_scanning: bool,
+    hid_devices: Vec<DiscoveredDevice>,
+    hid_scan_error: Option<String>,
 }
 
 impl Default for KeyboardApp {
@@ -75,6 +80,7 @@ impl KeyboardApp {
             });
         let error = result.as_ref().err().cloned();
         let qmk_check_job = FileJob::start(FileRequest::CheckQmkTools).ok();
+        let hid_scan_job = FileJob::start(FileRequest::DiscoverHid).ok();
         Self {
             editor: result.ok(),
             editor_panel: EditorPanel::default(),
@@ -104,6 +110,10 @@ impl KeyboardApp {
             qmk_tools: None,
             qmk_check_error: None,
             show_qmk_setup: false,
+            hid_scanning: hid_scan_job.is_some(),
+            hid_scan_job,
+            hid_devices: Vec::new(),
+            hid_scan_error: None,
         }
     }
     fn dirty(&self) -> bool {
@@ -263,8 +273,45 @@ impl KeyboardApp {
             Err(error) => self.qmk_check_error = Some(error),
         }
     }
+    fn start_hid_scan(&mut self) {
+        if self.hid_scan_job.is_some() {
+            return;
+        }
+        self.hid_scanning = true;
+        self.hid_scan_error = None;
+        match FileJob::start(FileRequest::DiscoverHid) {
+            Ok(job) => self.hid_scan_job = Some(job),
+            Err(error) => {
+                self.hid_scanning = false;
+                self.hid_scan_error = Some(error);
+            }
+        }
+    }
+    fn poll_hid_scan(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.hid_scan_job else {
+            return;
+        };
+        let Some(result) = job.poll() else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        };
+        self.hid_scan_job = None;
+        self.hid_scanning = false;
+        match result {
+            Ok(FileOutcome::HidDevices(devices)) => {
+                self.hid_devices = devices;
+                self.hid_scan_error = None;
+            }
+            Ok(_) => {
+                self.hid_scan_error =
+                    Some("La búsqueda HID devolvió un resultado inesperado.".into())
+            }
+            Err(error) => self.hid_scan_error = Some(error),
+        }
+    }
     fn poll(&mut self, ctx: &egui::Context) {
         self.poll_qmk_check(ctx);
+        self.poll_hid_scan(ctx);
         let Some(job) = &self.job else {
             return;
         };
@@ -334,6 +381,7 @@ impl KeyboardApp {
                 }
             }
             Ok(FileOutcome::QmkToolsChecked(_)) => {}
+            Ok(FileOutcome::HidDevices(_)) => {}
             Ok(FileOutcome::Layout(layout)) => {
                 self.execute(Transition::Layout(Box::new(layout), None), ctx)
             }
@@ -578,6 +626,81 @@ impl KeyboardApp {
         }
         ui.label("Puedes editar sin conectar ni identificar un dispositivo.");
         ui.separator();
+        let mut scan_again = false;
+        ui.collapsing("Teclados conectados", |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(!self.hid_scanning, egui::Button::new("Buscar ahora"))
+                    .clicked()
+                {
+                    scan_again = true;
+                }
+                if self.hid_scanning {
+                    ui.spinner();
+                    ui.small("Buscando dispositivos HID…");
+                } else if !self.hid_devices.is_empty() {
+                    ui.small(format!("{} encontrados", self.hid_devices.len()));
+                }
+            });
+            if let Some(error) = &self.hid_scan_error {
+                ui.colored_label(
+                    egui::Color32::YELLOW,
+                    format!("No se pudo completar la búsqueda. La edición local sigue disponible. {error}"),
+                );
+            } else if !self.hid_scanning && self.hid_devices.is_empty() {
+                ui.label("No encontramos interfaces HID de teclado. Puedes seguir editando o elegir un layout.");
+            }
+            if let Some(catalog) = &self.discovery.catalog {
+                for device in &self.hid_devices {
+                    let identity = KeyboardIdentificationService::identify(device, catalog);
+                    ui.group(|ui| {
+                        ui.strong(
+                            device
+                                .product
+                                .as_deref()
+                                .filter(|value| !value.trim().is_empty())
+                                .unwrap_or("Teclado HID"),
+                        );
+                        if let Some(manufacturer) = &device.manufacturer {
+                            ui.small(manufacturer);
+                        }
+                        ui.label(match identity.state {
+                            IdentificationState::Confirmed => "Identidad confirmada por protocolo",
+                            IdentificationState::HighConfidence => "Coincidencia USB de alta confianza · identidad sin confirmar",
+                            IdentificationState::Probable => "Hay coincidencias posibles · modelo por confirmar",
+                            IdentificationState::Unknown => "Modelo desconocido · puedes seguir trabajando",
+                        });
+                        ui.small(&identity.explanation);
+                        for model_id in &identity.candidates {
+                            if let Some(model) = catalog.find(model_id) {
+                                ui.label(format!("Coincidencia de catálogo: {} · {}", model.name, model.revision));
+                            }
+                        }
+                        ui.collapsing("Datos USB", |ui| {
+                            ui.monospace(format!(
+                                "VID:PID {:04X}:{:04X} · interfaz {}",
+                                device.vendor_id,
+                                device.product_id,
+                                device.interfaces.first().map_or(-1, |interface| interface.number)
+                            ));
+                            if let Some(interface) = device.interfaces.first() {
+                                ui.monospace(format!(
+                                    "Usage Page {:04X} · Usage {:04X}",
+                                    interface.usage_page, interface.usage_id
+                                ));
+                            }
+                            ui.label(format!(
+                                "Número de serie: {}",
+                                device.serial.as_deref().unwrap_or("No proporcionado")
+                            ));
+                        });
+                    });
+                }
+            }
+        });
+        if scan_again {
+            self.start_hid_scan();
+        }
         ui.collapsing("Demostración de detección", |ui| {
             ui.label("Sin conexión USB real");
             let old = self.discovery.scenario;
