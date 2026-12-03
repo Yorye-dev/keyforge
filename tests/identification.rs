@@ -24,16 +24,19 @@ fn simulated_states_do_not_imply_write_access() {
         assert_eq!(identity.state, expected);
         assert!(!FirmwareCompatibilityService::flash_block_reason(Some(&identity)).is_empty());
         let model = identity.candidates.first().and_then(|id| catalog.find(id));
-        assert!(
-            DeviceCapabilitiesService::assess(model)
-                .0
-                .iter()
-                .filter(|c| !matches!(
-                    c.capability,
-                    Capability::LocalKeys | Capability::LocalLayers
-                ))
-                .all(|c| !c.actionable && c.state != CapabilityState::Verified)
-        );
+        for capability in DeviceCapabilitiesService::assess(model).0 {
+            match capability.capability {
+                Capability::LocalKeys | Capability::LocalLayers => {}
+                Capability::Compile => {
+                    assert!(capability.actionable);
+                    assert_eq!(capability.state, CapabilityState::Unknown);
+                }
+                _ => {
+                    assert!(!capability.actionable);
+                    assert_ne!(capability.state, CapabilityState::Verified);
+                }
+            }
+        }
     }
 }
 

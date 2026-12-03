@@ -33,6 +33,7 @@ pub struct KeyboardApp {
     selected_model: Option<String>,
     show_models: bool,
     job: Option<FileJob>,
+    busy_message: String,
     pending: Option<Transition>,
     closing: bool,
     error: Option<String>,
@@ -44,6 +45,8 @@ pub struct KeyboardApp {
     library_items: Vec<crate::infrastructure::profile_library::LibraryItem>,
     library_selection: Option<String>,
     library_name: String,
+    qmk_compile_output: Option<(bool, String)>,
+    show_qmk_compile_output: bool,
 }
 
 impl Default for KeyboardApp {
@@ -76,6 +79,7 @@ impl KeyboardApp {
             selected_model,
             show_models: false,
             job: None,
+            busy_message: String::new(),
             pending: None,
             closing: false,
             error,
@@ -87,6 +91,8 @@ impl KeyboardApp {
             library_items: Vec::new(),
             library_selection: None,
             library_name: String::new(),
+            qmk_compile_output: None,
+            show_qmk_compile_output: false,
         }
     }
     fn dirty(&self) -> bool {
@@ -99,12 +105,26 @@ impl KeyboardApp {
         self.editor_panel.invalidate();
     }
     fn start(&mut self, request: FileRequest) {
+        self.busy_message = match &request {
+            FileRequest::ImportQmkKeymap(_) => "Selecciona un JSON de QMK Configurator…".into(),
+            FileRequest::ExportQmkKeymap(_) => "Exportando keymap QMK…".into(),
+            FileRequest::CompileQmkKeymap(_) => {
+                "Compilando firmware con QMK CLI. Puede tardar unos minutos…".into()
+            }
+            FileRequest::OpenProfile => "Selecciona un perfil de Keyforge…".into(),
+            FileRequest::OpenLayout => "Selecciona un layout…".into(),
+            FileRequest::SaveProfile(_) => "Guarda el perfil de Keyforge…".into(),
+            _ => "Procesando…".into(),
+        };
         match FileJob::start(request) {
             Ok(job) => {
                 self.job = Some(job);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => {
+                self.busy_message.clear();
+                self.error = Some(error);
+            }
         }
     }
     fn save(&mut self) {
@@ -205,6 +225,7 @@ impl KeyboardApp {
             return;
         };
         self.job = None;
+        self.busy_message.clear();
         match result {
             Ok(FileOutcome::Saved(path)) => {
                 if let Some(editor) = &mut self.editor {
@@ -250,6 +271,19 @@ impl KeyboardApp {
                     "Keymap JSON exportado a {}. No se ha compilado ni flasheado firmware.",
                     path.display()
                 );
+            }
+            Ok(FileOutcome::QmkCompiled { success, output }) => {
+                self.qmk_compile_output = Some((success, output));
+                self.show_qmk_compile_output = true;
+                if success {
+                    self.error = None;
+                    self.status = "Compilación QMK completada. Consulta la salida para ver el archivo generado.".into();
+                } else {
+                    self.error = Some(
+                        "La compilación QMK terminó con errores. Revisa la salida de compilación."
+                            .into(),
+                    );
+                }
             }
             Ok(FileOutcome::Layout(layout)) => {
                 self.execute(Transition::Layout(Box::new(layout), None), ctx)
@@ -419,6 +453,18 @@ impl KeyboardApp {
                 && let Some(editor) = &self.editor
             {
                 self.start(FileRequest::ExportQmkKeymap(Box::new(
+                    editor.profile().clone(),
+                )));
+            }
+            if ui
+                .add_enabled(self.editor.is_some(), egui::Button::new("Compilar QMK…"))
+                .on_hover_text(
+                    "Usa QMK CLI y la toolchain local ya configurada. Compila firmware, pero no lo flashea.",
+                )
+                .clicked()
+                && let Some(editor) = &self.editor
+            {
+                self.start(FileRequest::CompileQmkKeymap(Box::new(
                     editor.profile().clone(),
                 )));
             }
@@ -772,6 +818,48 @@ impl KeyboardApp {
             _ => {}
         }
     }
+    fn qmk_compile_window(&mut self, ctx: &egui::Context) {
+        if !self.show_qmk_compile_output {
+            return;
+        }
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new("Salida de compilación QMK")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([760.0, 500.0])
+            .show(ctx, |ui| {
+                if let Some((success, output)) = &self.qmk_compile_output {
+                    ui.colored_label(
+                        if *success {
+                            egui::Color32::LIGHT_GREEN
+                        } else {
+                            egui::Color32::LIGHT_RED
+                        },
+                        if *success {
+                            "Compilación completada"
+                        } else {
+                            "QMK devolvió errores"
+                        },
+                    );
+                    ui.separator();
+                    egui::ScrollArea::both().max_height(400.0).show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(output).monospace())
+                                .selectable(true),
+                        );
+                    });
+                }
+                if ui.button("Cerrar").clicked() {
+                    close = true;
+                }
+            });
+        if close || !open {
+            self.show_qmk_compile_output = false;
+            self.qmk_compile_output = None;
+        }
+    }
 }
 impl eframe::App for KeyboardApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -794,7 +882,7 @@ impl eframe::App for KeyboardApp {
             if self.job.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Selecciona un archivo en el diálogo del sistema…");
+                    ui.label(&self.busy_message);
                 });
             } else if let Some(error) = &self.error {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
@@ -886,5 +974,6 @@ impl eframe::App for KeyboardApp {
             self.profile_library(&ctx);
         }
         self.confirm_pending(&ctx);
+        self.qmk_compile_window(&ctx);
     }
 }

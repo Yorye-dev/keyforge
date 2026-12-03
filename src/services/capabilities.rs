@@ -17,12 +17,13 @@ impl DeviceCapabilitiesService {
         DeviceCapabilities(Capability::ALL.into_iter().map(|capability| {
             let (state, explanation) = match capability {
                 Capability::LocalKeys | Capability::LocalLayers => (CapabilityState::Verified, "Edición local disponible sin conectar un dispositivo. Guardar un perfil no lo envía al teclado.".into()),
-                Capability::Compile | Capability::Flash => (CapabilityState::Unavailable, "La generación y actualización de firmware aún no están implementadas.".into()),
+                Capability::Compile => (CapabilityState::Unknown, "La compilación local está disponible desde el editor si QMK CLI y su toolchain están preparadas; no flashea el teclado.".into()),
+                Capability::Flash => (CapabilityState::Unavailable, "La actualización de firmware desde Keyforge aún no está implementada.".into()),
                 Capability::Displays => DisplayCapabilitiesService::assess(model),
                 Capability::Lighting if model.and_then(|m| m.lighting) == Some(true) => (CapabilityState::Metadata, "El catálogo declara iluminación; esta aplicación todavía no la controla.".into()),
                 _ => (CapabilityState::Unknown, "Necesita un protocolo compatible y comprobado. Todavía no hay un adaptador físico implementado.".into()),
             };
-            CapabilityAssessment { capability, state, explanation, actionable: matches!(capability, Capability::LocalKeys | Capability::LocalLayers) }
+            CapabilityAssessment { capability, state, explanation, actionable: matches!(capability, Capability::LocalKeys | Capability::LocalLayers | Capability::Compile) }
         }).collect())
     }
 }

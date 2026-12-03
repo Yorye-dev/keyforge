@@ -371,6 +371,9 @@ fn local_capabilities_are_available_even_without_device_metadata() {
         ) {
             assert!(c.actionable);
             assert_eq!(c.state, CapabilityState::Verified);
+        } else if c.capability == Capability::Compile {
+            assert!(c.actionable);
+            assert_eq!(c.state, CapabilityState::Unknown);
         } else {
             assert!(!c.actionable);
         }

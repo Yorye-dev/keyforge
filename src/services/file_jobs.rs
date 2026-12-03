@@ -6,13 +6,14 @@ use crate::{
         profiles, qmk,
     },
 };
-use std::{path::PathBuf, sync::mpsc, thread};
+use std::{fs, path::PathBuf, process::Command, sync::mpsc, thread};
 
 pub enum FileRequest {
     OpenProfile,
     SaveProfile(Box<Profile>),
     ImportQmkKeymap(Box<Profile>),
     ExportQmkKeymap(Box<Profile>),
+    CompileQmkKeymap(Box<Profile>),
     OpenLayout,
     ListLibrary {
         archived: bool,
@@ -42,6 +43,7 @@ pub enum FileOutcome {
     Saved(PathBuf),
     QmkImported(Box<Profile>, PathBuf),
     QmkSaved(PathBuf),
+    QmkCompiled { success: bool, output: String },
     Cancelled,
     LibraryItems(Vec<LibraryItem>),
     LibrarySaved(LibraryItem),
@@ -129,6 +131,7 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
             }
             None => Ok(FileOutcome::Cancelled),
         },
+        FileRequest::CompileQmkKeymap(profile) => compile_qmk_keymap(&profile),
         FileRequest::ListLibrary { archived } => {
             let library = ProfileLibrary::in_user_data_dir().map_err(|e| e.to_string())?;
             library
@@ -190,4 +193,54 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
                 .map_err(|e| e.to_string())
         }
     }
+}
+
+fn compile_qmk_keymap(profile: &Profile) -> Result<FileOutcome, String> {
+    let json = qmk::serialize(profile).map_err(|error| error.to_string())?;
+    let temporary_dir = tempfile::tempdir()
+        .map_err(|error| format!("No se pudo preparar el JSON temporal para QMK: {error}"))?;
+    let json_path = temporary_dir.path().join("keyforge-keymap.json");
+    fs::write(&json_path, json)
+        .map_err(|error| format!("No se pudo escribir el JSON temporal para QMK: {error}"))?;
+
+    let result = Command::new("qmk")
+        .arg("compile")
+        .arg(&json_path)
+        .output()
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "No se encontró QMK CLI (`qmk`). Prepara QMK y haz que `qmk` esté disponible en PATH; Keyforge no instala herramientas.".to_owned()
+            } else {
+                format!("No se pudo iniciar QMK CLI: {error}")
+            }
+        })?;
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let mut output = String::new();
+    if let Some(code) = result.status.code() {
+        output.push_str(&format!("Código de salida: {code}\n\n"));
+    }
+    if !stdout.is_empty() {
+        output.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str("\nSalida de error:\n");
+        output.push_str(&stderr);
+    }
+    if output.is_empty() {
+        output = "QMK terminó sin mostrar salida.".into();
+    }
+    const MAX_OUTPUT_CHARS: usize = 80_000;
+    if output.chars().count() > MAX_OUTPUT_CHARS {
+        output = output.chars().take(MAX_OUTPUT_CHARS).collect::<String>();
+        output.push_str("\n\n[Salida truncada por longitud.]");
+    }
+    Ok(FileOutcome::QmkCompiled {
+        success: result.status.success(),
+        output,
+    })
 }

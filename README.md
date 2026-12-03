@@ -1,6 +1,6 @@
 # Keyforge
 
-Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas**, **perfiles JSON** e intercambio de keymaps JSON con QMK Configurator. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
+Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas**, **perfiles JSON**, intercambio de keymaps JSON con QMK Configurator y compilación local condicionada a tener QMK CLI preparado. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
 
 ## Ejecutar
 
@@ -44,7 +44,9 @@ Los cambios sin guardar provocan un aviso al cerrar, abrir otro perfil o cambiar
 
 La escritura utiliza un archivo temporal en el mismo directorio y reemplazo atómico; se valida antes de tocar el archivo destino. Los diálogos y el acceso al disco se ejecutan en un worker. La edición queda temporalmente deshabilitada para evitar que cambie el perfil mientras se guarda.
 
-**Importar QMK…** y **Exportar QMK…** intercambian keymaps JSON con QMK Configurator; no son los perfiles JSON de Keyforge ni archivos `keymap.c`. El perfil debe usar un layout del catálogo QMK, y al importar el `keyboard` y `layout` del archivo deben coincidir con el perfil abierto. Se convierten teclas HID, aliases QMK habituales (incluidos los `ES_*` del mapa español), modificadores, combinaciones, capas momentáneas/alternables, mod-tap, layer-tap y multimedia. Una expresión QMK desconocida se rechaza con la capa y tecla afectadas para no perder asignaciones. La importación conserva la geometría y la distribución de entrada del perfil; QMK JSON no guarda los nombres locales de capa, así que se generan nombres `Base`, `Capa 1`, etc. Importar o exportar no compila ni flashea firmware.
+**Importar QMK…** y **Exportar QMK…** intercambian keymaps JSON con QMK Configurator; no son los perfiles JSON de Keyforge ni archivos `keymap.c`. El perfil debe usar un layout del catálogo QMK, y al importar el `keyboard` y `layout` del archivo deben coincidir con el perfil abierto. Se convierten teclas HID, aliases QMK habituales (incluidos los `ES_*` del mapa español), modificadores, combinaciones, capas momentáneas/alternables, mod-tap, layer-tap y multimedia. Una expresión QMK desconocida se rechaza con la capa y tecla afectadas para no perder asignaciones. La importación conserva la geometría y la distribución de entrada del perfil; QMK JSON no guarda los nombres locales de capa, así que se generan nombres `Base`, `Capa 1`, etc.
+
+**Compilar QMK…** serializa el perfil actual como un JSON temporal y ejecuta `qmk compile <archivo.json>` usando la instalación local de QMK CLI. Requiere que QMK CLI y las herramientas de compilación ya estén configuradas y disponibles en `PATH`; Keyforge no las instala ni solicita privilegios. La salida de QMK se muestra en una ventana (hasta 80.000 caracteres; se avisa si se trunca) y la carpeta temporal del JSON se elimina al terminar. La compilación no conecta ni flashea el teclado; revisa la salida de QMK para localizar el firmware generado.
 
 ## Catálogo y detección
 
@@ -52,7 +54,7 @@ Catálogo local de Corne rev1 y Planck rev6 normalizado desde una revisión fija
 
 En **Demostración de detección** se pueden probar coincidencia USB, confirmación simulada, datos incompletos, teclado desconocido y desconexión. No hay HID real. La selección visual de un modelo no confirma el dispositivo ni autoriza una actualización.
 
-Las capacidades distinguen comprobado, según metadatos, no disponible y desconocido. Solo la edición local de teclas y capas está habilitada. OLED/iluminación en el catálogo son información de firmware, no detección de hardware. El ejemplo IPS de **Información avanzada** tiene resolución desconocida y pantallas ilustrativas.
+Las capacidades distinguen comprobado, según metadatos, no disponible y desconocido. La edición de teclas/capas y la compilación local asistida por QMK CLI están disponibles; la generación depende de que el usuario haya preparado la instalación local. Flasheo y acceso físico siguen deshabilitados. OLED/iluminación en el catálogo son información de firmware, no detección de hardware. El ejemplo IPS de **Información avanzada** tiene resolución desconocida y pantallas ilustrativas.
 
 ## Arquitectura
 
@@ -95,4 +97,4 @@ Las pruebas cubren geometría, layouts, catálogo, identificación y desconexió
 
 ## Siguientes fases
 
-Ampliación de keycodes QMK, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, asistente QMK para compilación/flasheo y composición/exportación IPS. No hay escritura USB, compilación remota/local, flasheo ni transmisión de imágenes en esta entrega.
+Ampliación de keycodes QMK, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, flasheo QMK guiado con selección explícita de dispositivo y mecanismo de recuperación, y composición/exportación IPS. No hay escritura USB, flasheo ni transmisión de imágenes en esta entrega.
