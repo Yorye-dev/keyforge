@@ -83,12 +83,56 @@ fn spanish_input_layout_previews_altgr_assignments() {
         Some("€".into())
     );
     assert_eq!(
+        layout.output_for_state(KeyCode::Named(NamedKey::Semicolon), false, false),
+        Some("ñ".into())
+    );
+    assert_eq!(
+        layout.output_for_state(KeyCode::Named(NamedKey::Semicolon), true, false),
+        Some("Ñ".into())
+    );
+    assert_eq!(
+        layout.output_for_state(KeyCode::Named(NamedKey::NonUsBackslash), true, false),
+        Some(">".into())
+    );
+    assert_eq!(
+        layout.output_for_state(KeyCode::Named(NamedKey::NonUsHash), false, true),
+        Some("}".into())
+    );
+    assert_eq!(
         layout.output_label_for(KeyCode::Digit(4), false, true),
         Some("~ (tecla muerta)".into())
     );
     assert_eq!(
+        layout.output_label_for(KeyCode::Named(NamedKey::Quote), true, false),
+        Some("¨ (tecla muerta)".into())
+    );
+    assert_eq!(
         SystemKeyboardLayout::Us.output_for_state(KeyCode::Digit(2), false, true),
         None
+    );
+    assert_eq!(layout.output_suggestion("@"), Some("AltGr + 2 → @".into()));
+    let (suggested_key, suggested_modifiers) = layout.key_assignment_suggestion("@").unwrap();
+    assert_eq!(suggested_key, KeyCode::Digit(2));
+    assert_eq!(suggested_modifiers, BTreeSet::from([Modifier::RightAlt]));
+    let (question_key, question_modifiers) = layout.key_assignment_suggestion("?").unwrap();
+    assert_eq!(question_key, KeyCode::Named(NamedKey::Minus));
+    assert_eq!(question_modifiers, BTreeSet::from([Modifier::LeftShift]));
+    let (uppercase_enye_key, uppercase_enye_modifiers) =
+        layout.key_assignment_suggestion("Ñ").unwrap();
+    assert_eq!(uppercase_enye_key, KeyCode::Named(NamedKey::Semicolon));
+    assert_eq!(
+        uppercase_enye_modifiers,
+        BTreeSet::from([Modifier::LeftShift])
+    );
+    let (lowercase_enye_key, lowercase_enye_modifiers) =
+        layout.key_assignment_suggestion("ñ").unwrap();
+    assert_eq!(lowercase_enye_key, KeyCode::Named(NamedKey::Semicolon));
+    assert!(lowercase_enye_modifiers.is_empty());
+    assert!(
+        layout
+            .output_suggestion("á")
+            .unwrap()
+            .contains("´ (tecla muerta) y después A")
     );
 
     let behavior = Behavior::Modified {
@@ -96,7 +140,14 @@ fn spanish_input_layout_previews_altgr_assignments() {
         modifiers: BTreeSet::from([Modifier::RightAlt]),
     };
     assert_eq!(layout.output_hint(&behavior), Some("AltGr + 2 → @".into()));
-    assert_eq!(behavior.label_for_layout(&[], layout), "AltGr+2");
+    assert_eq!(behavior.label_for_layout(&[], layout), "@");
+    assert_eq!(
+        Behavior::Key {
+            key: KeyCode::Named(NamedKey::Semicolon)
+        }
+        .label_for_layout(&[], layout),
+        "ñ"
+    );
     assert_eq!(
         Modifier::RightAlt.label_for_layout(layout),
         "AltGr (Alt der.)"

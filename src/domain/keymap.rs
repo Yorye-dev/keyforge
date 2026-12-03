@@ -49,8 +49,8 @@ impl SystemKeyboardLayout {
         )
     }
 
-    /// Shows known output for common letter/number keycodes and supported
-    /// layout-specific modifiers. Other punctuation stays keycode-labelled.
+    /// Shows known output for common letter/number keycodes, Spanish symbols,
+    /// dead keys and supported layout-specific modifiers.
     pub fn output_for(self, key: KeyCode, shifted: bool) -> Option<String> {
         self.output_for_state(key, shifted, false)
     }
@@ -58,6 +58,11 @@ impl SystemKeyboardLayout {
     /// Returns the printable output for a key under the selected modifier
     /// state, where right Alt represents AltGr on layouts that use it.
     pub fn output_for_state(self, key: KeyCode, shifted: bool, altgr: bool) -> Option<String> {
+        if self == Self::SpanishSpain
+            && let KeyCode::Named(named) = key
+        {
+            return self.spanish_named_output(named, shifted, altgr);
+        }
         if altgr {
             if shifted {
                 return None;
@@ -105,6 +110,42 @@ impl SystemKeyboardLayout {
         }
     }
 
+    fn spanish_named_output(self, key: NamedKey, shifted: bool, altgr: bool) -> Option<String> {
+        let output = match (key, shifted, altgr) {
+            (NamedKey::Grave, false, false) => "º",
+            (NamedKey::Grave, true, false) => "ª",
+            (NamedKey::Grave, false, true) => "\\",
+            (NamedKey::Minus, false, false) => "'",
+            (NamedKey::Minus, true, false) => "?",
+            (NamedKey::Equal, false, false) => "¡",
+            (NamedKey::Equal, true, false) => "¿",
+            (NamedKey::LeftBracket, false, false) => "`",
+            (NamedKey::LeftBracket, true, false) => "^",
+            (NamedKey::LeftBracket, false, true) => "[",
+            (NamedKey::RightBracket, false, false) => "+",
+            (NamedKey::RightBracket, true, false) => "*",
+            (NamedKey::RightBracket, false, true) => "]",
+            (NamedKey::Semicolon, false, false) => "ñ",
+            (NamedKey::Semicolon, true, false) => "Ñ",
+            (NamedKey::Quote, false, false) => "´",
+            (NamedKey::Quote, true, false) => "¨",
+            (NamedKey::Quote, false, true) => "{",
+            (NamedKey::NonUsHash, false, false) => "ç",
+            (NamedKey::NonUsHash, true, false) => "Ç",
+            (NamedKey::NonUsHash, false, true) => "}",
+            (NamedKey::NonUsBackslash, false, false) => "<",
+            (NamedKey::NonUsBackslash, true, false) => ">",
+            (NamedKey::Comma, false, false) => ",",
+            (NamedKey::Comma, true, false) => ";",
+            (NamedKey::Period, false, false) => ".",
+            (NamedKey::Period, true, false) => ":",
+            (NamedKey::Slash, false, false) => "-",
+            (NamedKey::Slash, true, false) => "_",
+            _ => return None,
+        };
+        Some(output.into())
+    }
+
     fn altgr_output(self, key: KeyCode) -> Option<String> {
         let output = match (self, key) {
             (Self::SpanishSpain, KeyCode::Digit(1)) => "|",
@@ -120,11 +161,96 @@ impl SystemKeyboardLayout {
 
     pub fn output_label_for(self, key: KeyCode, shifted: bool, altgr: bool) -> Option<String> {
         let output = self.output_for_state(key, shifted, altgr)?;
-        if self == Self::SpanishSpain && altgr && key == KeyCode::Digit(4) {
+        if self == Self::SpanishSpain && Self::spanish_dead_key(key, shifted, altgr) {
             Some(format!("{output} (tecla muerta)"))
         } else {
             Some(output)
         }
+    }
+
+    fn spanish_dead_key(key: KeyCode, shifted: bool, altgr: bool) -> bool {
+        (!altgr
+            && matches!(
+                (key, shifted),
+                (KeyCode::Named(NamedKey::LeftBracket), false | true)
+                    | (KeyCode::Named(NamedKey::Quote), false | true)
+            ))
+            || (altgr && !shifted && key == KeyCode::Digit(4))
+    }
+
+    pub fn output_suggestion(self, query: &str) -> Option<String> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        if let Some((key, modifiers)) = self.key_assignment_suggestion(query) {
+            let shifted = modifiers.contains(&Modifier::LeftShift);
+            let altgr = modifiers.contains(&Modifier::RightAlt);
+            let output = self.output_label_for(key, shifted, altgr)?;
+            let prefix = match (shifted, altgr) {
+                (true, true) => "Mayús + AltGr + ",
+                (true, false) => "Mayús + ",
+                (false, true) => "AltGr + ",
+                (false, false) => "",
+            };
+            return Some(format!("{prefix}{} → {output}", key.label()));
+        }
+        self.spanish_composition_hint(query)
+    }
+
+    pub fn key_assignment_suggestion(self, query: &str) -> Option<(KeyCode, BTreeSet<Modifier>)> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let palette = KeyCode::palette();
+        for case_sensitive in [true, false] {
+            for key in palette.iter().copied() {
+                for (shifted, altgr) in [(false, false), (true, false), (false, true)] {
+                    if altgr && !self.uses_altgr() {
+                        continue;
+                    }
+                    if self
+                        .output_for_state(key, shifted, altgr)
+                        .is_some_and(|output| {
+                            if case_sensitive {
+                                output == query
+                            } else {
+                                output.to_lowercase() == query.to_lowercase()
+                            }
+                        })
+                    {
+                        let mut modifiers = BTreeSet::new();
+                        if shifted {
+                            modifiers.insert(Modifier::LeftShift);
+                        }
+                        if altgr {
+                            modifiers.insert(Modifier::RightAlt);
+                        }
+                        return Some((key, modifiers));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn spanish_composition_hint(self, query: &str) -> Option<String> {
+        if self != Self::SpanishSpain {
+            return None;
+        }
+        let (accent, letter) = match query.to_lowercase().as_str() {
+            "á" => ("´", "A"),
+            "é" => ("´", "E"),
+            "í" => ("´", "I"),
+            "ó" => ("´", "O"),
+            "ú" => ("´", "U"),
+            "ü" => ("¨", "U"),
+            _ => return None,
+        };
+        Some(format!(
+            "El sistema forma «{query}» con {accent} (tecla muerta) y después {letter}; asigna ambas teclas por separado."
+        ))
     }
 
     pub fn output_hint(self, behavior: &Behavior) -> Option<String> {
@@ -182,6 +308,8 @@ pub enum NamedKey {
     LeftBracket,
     RightBracket,
     Backslash,
+    NonUsHash,
+    NonUsBackslash,
     Semicolon,
     Quote,
     Grave,
@@ -204,7 +332,7 @@ pub enum NamedKey {
     Up,
 }
 impl NamedKey {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Enter,
         Self::Escape,
         Self::Backspace,
@@ -215,6 +343,8 @@ impl NamedKey {
         Self::LeftBracket,
         Self::RightBracket,
         Self::Backslash,
+        Self::NonUsHash,
+        Self::NonUsBackslash,
         Self::Semicolon,
         Self::Quote,
         Self::Grave,
@@ -248,6 +378,8 @@ impl NamedKey {
             Self::LeftBracket => "[",
             Self::RightBracket => "]",
             Self::Backslash => "\\",
+            Self::NonUsHash => "ISO #",
+            Self::NonUsBackslash => "ISO <",
             Self::Semicolon => ";",
             Self::Quote => "'",
             Self::Grave => "`",
@@ -443,10 +575,38 @@ impl Behavior {
         }
     }
     pub fn label(&self, layers: &[Layer]) -> String {
-        self.label_for_layout(layers, SystemKeyboardLayout::Us)
+        self.base_label_for_layout(layers, SystemKeyboardLayout::Us)
     }
 
     pub fn label_for_layout(
+        &self,
+        layers: &[Layer],
+        system_layout: SystemKeyboardLayout,
+    ) -> String {
+        match self {
+            Self::Key { key } => system_layout
+                .output_for_state(*key, false, false)
+                .unwrap_or_else(|| key.label()),
+            Self::Modified { key, modifiers }
+                if modifiers.iter().all(|modifier| {
+                    matches!(
+                        modifier,
+                        Modifier::LeftShift | Modifier::RightShift | Modifier::RightAlt
+                    )
+                }) =>
+            {
+                let shifted = modifiers.contains(&Modifier::LeftShift)
+                    || modifiers.contains(&Modifier::RightShift);
+                let altgr = modifiers.contains(&Modifier::RightAlt);
+                system_layout
+                    .output_for_state(*key, shifted, altgr)
+                    .unwrap_or_else(|| self.base_label_for_layout(layers, system_layout))
+            }
+            _ => self.base_label_for_layout(layers, system_layout),
+        }
+    }
+
+    fn base_label_for_layout(
         &self,
         layers: &[Layer],
         system_layout: SystemKeyboardLayout,

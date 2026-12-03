@@ -232,10 +232,13 @@ fn behavior_form(
         };
     }
     match behavior {
-        Behavior::Key { key } => key_picker(ui, key, search, system_layout, &BTreeSet::new()),
+        Behavior::Key { key } => {
+            let mut no_modifiers = BTreeSet::new();
+            key_picker(ui, key, search, system_layout, &mut no_modifiers, false);
+        }
         Behavior::Modifier { modifier } => modifier_picker(ui, modifier, system_layout),
         Behavior::Modified { key, modifiers } => {
-            key_picker(ui, key, search, system_layout, modifiers);
+            key_picker(ui, key, search, system_layout, modifiers, true);
             ui.label("Mantener también:");
             for modifier in Modifier::ALL {
                 let mut checked = modifiers.contains(&modifier);
@@ -256,13 +259,15 @@ fn behavior_form(
         }
         Behavior::ModTap { key, modifier } => {
             ui.label("Al tocar:");
-            key_picker(ui, key, search, system_layout, &BTreeSet::new());
+            let mut no_modifiers = BTreeSet::new();
+            key_picker(ui, key, search, system_layout, &mut no_modifiers, false);
             ui.label("Al mantener:");
             modifier_picker(ui, modifier, system_layout);
         }
         Behavior::LayerTap { key, layer } => {
             ui.label("Al tocar:");
-            key_picker(ui, key, search, system_layout, &BTreeSet::new());
+            let mut no_modifiers = BTreeSet::new();
+            key_picker(ui, key, search, system_layout, &mut no_modifiers, false);
             ui.label("Al mantener:");
             layer_picker(ui, layer, layers);
         }
@@ -291,21 +296,31 @@ fn key_picker(
     key: &mut KeyCode,
     search: &mut String,
     system_layout: SystemKeyboardLayout,
-    modifiers: &BTreeSet<Modifier>,
+    modifiers: &mut BTreeSet<Modifier>,
+    combination_allowed: bool,
 ) {
-    ui.add(egui::TextEdit::singleline(search).hint_text("Buscar tecla…"));
+    ui.add(egui::TextEdit::singleline(search).hint_text("Buscar keycode o símbolo…"));
     let shifted =
         modifiers.contains(&Modifier::LeftShift) || modifiers.contains(&Modifier::RightShift);
     let altgr = modifiers.contains(&Modifier::RightAlt);
+    let query = search.trim().to_lowercase();
+    let current_output_match = KeyCode::palette().into_iter().any(|candidate| {
+        system_layout
+            .output_for_state(candidate, shifted, altgr)
+            .is_some_and(|output| output.contains(search.trim()))
+    });
     let selected_text = key_choice_label(*key, system_layout, shifted, altgr);
     egui::ComboBox::from_id_salt("keycode")
         .selected_text(selected_text)
         .height(220.0)
         .show_ui(ui, |ui| {
-            for candidate in KeyCode::palette()
-                .into_iter()
-                .filter(|k| k.label().to_lowercase().contains(&search.to_lowercase()))
-            {
+            for candidate in KeyCode::palette().into_iter().filter(|candidate| {
+                query.is_empty()
+                    || candidate.label().to_lowercase().contains(&query)
+                    || system_layout
+                        .output_for_state(*candidate, shifted, altgr)
+                        .is_some_and(|output| output.contains(search.trim()))
+            }) {
                 ui.selectable_value(
                     key,
                     candidate,
@@ -313,6 +328,34 @@ fn key_picker(
                 );
             }
         });
+    if !query.is_empty()
+        && !current_output_match
+        && let Some(suggestion) = system_layout.output_suggestion(search)
+    {
+        if let Some((suggested_key, suggested_modifiers)) =
+            system_layout.key_assignment_suggestion(search)
+        {
+            if combination_allowed && suggested_modifiers.is_empty() {
+                ui.small(format!(
+                    "Sugerencia: {suggestion}. Es una salida directa; usa el tipo «Tecla»."
+                ));
+            } else if combination_allowed {
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(format!("Sugerencia de salida: {suggestion}."));
+                    if ui.button("Usar sugerencia").clicked() {
+                        *key = suggested_key;
+                        *modifiers = suggested_modifiers;
+                    }
+                });
+            } else {
+                ui.small(format!(
+                    "Sugerencia de salida: {suggestion}. Para asignarla, cambia el tipo a «Combinación»."
+                ));
+            }
+        } else {
+            ui.small(format!("Sugerencia de escritura: {suggestion}"));
+        }
+    }
 }
 fn key_choice_label(
     key: KeyCode,
