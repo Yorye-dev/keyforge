@@ -17,6 +17,7 @@ use std::path::PathBuf;
 enum Transition {
     Layout(Box<Layout>, Option<String>),
     OpenProfile,
+    ImportQmkKeymap,
     OpenLibraryProfile(String),
     OpenLayout,
     Exit,
@@ -180,6 +181,13 @@ impl KeyboardApp {
                 }
             }
             Transition::OpenProfile => self.start(FileRequest::OpenProfile),
+            Transition::ImportQmkKeymap => {
+                if let Some(editor) = &self.editor {
+                    self.start(FileRequest::ImportQmkKeymap(Box::new(
+                        editor.profile().clone(),
+                    )));
+                }
+            }
             Transition::OpenLibraryProfile(id) => self.start(FileRequest::OpenLibraryProfile(id)),
             Transition::OpenLayout => self.start(FileRequest::OpenLayout),
             Transition::Exit => {
@@ -221,6 +229,28 @@ impl KeyboardApp {
                 }
                 Err(error) => self.error = Some(error.to_string()),
             },
+            Ok(FileOutcome::QmkImported(profile, path)) => match KeymapEditor::new(*profile) {
+                Ok(editor) => {
+                    self.editor = Some(editor);
+                    self.file_path = None;
+                    self.library_ref = None;
+                    self.reset_view();
+                    self.error = None;
+                    self.status = format!(
+                        "Keymap QMK importado desde {}. Se conserva la geometría del perfil actual.",
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("archivo JSON")
+                    );
+                }
+                Err(error) => self.error = Some(error.to_string()),
+            },
+            Ok(FileOutcome::QmkSaved(path)) => {
+                self.status = format!(
+                    "Keymap JSON exportado a {}. No se ha compilado ni flasheado firmware.",
+                    path.display()
+                );
+            }
             Ok(FileOutcome::Layout(layout)) => {
                 self.execute(Transition::Layout(Box::new(layout), None), ctx)
             }
@@ -376,6 +406,21 @@ impl KeyboardApp {
                 .clicked()
             {
                 self.export_profile();
+            }
+            if ui
+                .add_enabled(self.editor.is_some(), egui::Button::new("Importar QMK…"))
+                .clicked()
+            {
+                self.request(Transition::ImportQmkKeymap, ui.ctx());
+            }
+            if ui
+                .add_enabled(self.editor.is_some(), egui::Button::new("Exportar QMK…"))
+                .clicked()
+                && let Some(editor) = &self.editor
+            {
+                self.start(FileRequest::ExportQmkKeymap(Box::new(
+                    editor.profile().clone(),
+                )));
             }
             if ui.button("Cambiar teclado").clicked() {
                 self.show_models = true;

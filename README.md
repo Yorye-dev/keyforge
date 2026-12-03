@@ -1,6 +1,6 @@
 # Keyforge
 
-Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas** y **perfiles JSON**. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
+Configurador nativo de teclados en Rust + egui/eframe para Windows y Linux. Incluye exploración de layouts, catálogo QMK offline, identificación simulada, **editor local de teclas y capas**, **perfiles JSON** e intercambio de keymaps JSON con QMK Configurator. Funciona sin teclado ni servicios cloud; la primera compilación descarga dependencias.
 
 ## Ejecutar
 
@@ -44,6 +44,8 @@ Los cambios sin guardar provocan un aviso al cerrar, abrir otro perfil o cambiar
 
 La escritura utiliza un archivo temporal en el mismo directorio y reemplazo atómico; se valida antes de tocar el archivo destino. Los diálogos y el acceso al disco se ejecutan en un worker. La edición queda temporalmente deshabilitada para evitar que cambie el perfil mientras se guarda.
 
+**Importar QMK…** y **Exportar QMK…** intercambian keymaps JSON con QMK Configurator; no son los perfiles JSON de Keyforge ni archivos `keymap.c`. El perfil debe usar un layout del catálogo QMK, y al importar el `keyboard` y `layout` del archivo deben coincidir con el perfil abierto. Se convierten teclas HID, aliases QMK habituales (incluidos los `ES_*` del mapa español), modificadores, combinaciones, capas momentáneas/alternables, mod-tap, layer-tap y multimedia. Una expresión QMK desconocida se rechaza con la capa y tecla afectadas para no perder asignaciones. La importación conserva la geometría y la distribución de entrada del perfil; QMK JSON no guarda los nombres locales de capa, así que se generan nombres `Base`, `Capa 1`, etc. Importar o exportar no compila ni flashea firmware.
+
 ## Catálogo y detección
 
 Catálogo local de Corne rev1 y Planck rev6 normalizado desde una revisión fija oficial de QMK, con fuentes en `catalog/qmk.json`. No es un catálogo completo ni un importador general de QMK.
@@ -63,6 +65,7 @@ src/services/editor.rs         operaciones transaccionales, historial y portapap
 src/services/file_jobs.rs      diálogos y acceso a archivos en worker
 src/services/                  identificación, descubrimiento simulado y capacidades
 src/infrastructure/profiles.rs importación validada y escritura atómica
+src/infrastructure/qmk.rs     intercambio JSON con QMK Configurator
 src/infrastructure/profile_library.rs biblioteca local, archivo y control de revisiones
 src/infrastructure/layouts.rs  carga JSON con límite de tamaño
 src/infrastructure/catalog.rs  catálogo QMK offline
@@ -88,8 +91,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Las pruebas cubren geometría, layouts, catálogo, identificación y desconexión, referencias de capas, rollback, historial, portapapeles, perfiles guardados, vista previa por distribución del sistema, biblioteca, archivado reversible y conflictos entre revisiones. Revisión manual anterior de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows.
+Las pruebas cubren geometría, layouts, catálogo, identificación y desconexión, referencias de capas, rollback, historial, portapapeles, perfiles guardados, vista previa por distribución del sistema, intercambio QMK y rechazo de expresiones no compatibles, biblioteca, archivado reversible y conflictos entre revisiones. Revisión manual anterior de asignación, duplicado, aviso al cerrar y guardado desde el diálogo nativo en Windows.
 
 ## Siguientes fases
 
-Ampliación de comportamientos y exportación a formatos de firmware, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, asistente QMK para compilación/flasheo y composición/exportación IPS. No hay escritura USB, flasheo ni transmisión de imágenes en esta entrega.
+Ampliación de keycodes QMK, detección HID real, negociación de protocolos y lectura/escritura con vista previa/copia de seguridad/verificación. Después, asistente QMK para compilación/flasheo y composición/exportación IPS. No hay escritura USB, compilación remota/local, flasheo ni transmisión de imágenes en esta entrega.

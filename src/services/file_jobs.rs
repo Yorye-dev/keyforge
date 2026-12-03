@@ -3,7 +3,7 @@ use crate::{
     infrastructure::{
         layouts,
         profile_library::{LibraryItem, ProfileLibrary},
-        profiles,
+        profiles, qmk,
     },
 };
 use std::{path::PathBuf, sync::mpsc, thread};
@@ -11,6 +11,8 @@ use std::{path::PathBuf, sync::mpsc, thread};
 pub enum FileRequest {
     OpenProfile,
     SaveProfile(Box<Profile>),
+    ImportQmkKeymap(Box<Profile>),
+    ExportQmkKeymap(Box<Profile>),
     OpenLayout,
     ListLibrary {
         archived: bool,
@@ -38,6 +40,8 @@ pub enum FileOutcome {
     Profile(Box<Profile>, PathBuf),
     Layout(Layout),
     Saved(PathBuf),
+    QmkImported(Box<Profile>, PathBuf),
+    QmkSaved(PathBuf),
     Cancelled,
     LibraryItems(Vec<LibraryItem>),
     LibrarySaved(LibraryItem),
@@ -100,6 +104,28 @@ fn run(request: FileRequest) -> Result<FileOutcome, String> {
                 }
                 profiles::save(&path, &profile).map_err(|e| e.to_string())?;
                 Ok(FileOutcome::Saved(path))
+            }
+            None => Ok(FileOutcome::Cancelled),
+        },
+        FileRequest::ImportQmkKeymap(template) => {
+            match dialog.set_title("Importar keymap JSON de QMK").pick_file() {
+                Some(path) => qmk::load(&path, &template)
+                    .map(|profile| FileOutcome::QmkImported(Box::new(profile), path))
+                    .map_err(|error| error.to_string()),
+                None => Ok(FileOutcome::Cancelled),
+            }
+        }
+        FileRequest::ExportQmkKeymap(profile) => match dialog
+            .set_title("Exportar keymap para QMK Configurator")
+            .set_file_name("keyforge-qmk.json")
+            .save_file()
+        {
+            Some(mut path) => {
+                if path.extension().is_none() {
+                    path.set_extension("json");
+                }
+                qmk::save(&path, &profile).map_err(|error| error.to_string())?;
+                Ok(FileOutcome::QmkSaved(path))
             }
             None => Ok(FileOutcome::Cancelled),
         },
